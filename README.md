@@ -62,7 +62,7 @@ Gera `dist\PadronizarSeries.exe` e, por padrão, move para `C:\Automações` (a 
 ## Estrutura do repositorio (gerada automaticamente)
 
 - Pasta: `padronizar-series`
-- Repositorio: (ainda nao criado)
+- Repositorio: falecompj/projetos-padronizar-series
 - Arquivos versionados: 5
 - Por tipo: .gitignore (1), .ico (1), .md (1), .py (1), .spec (1)
 
