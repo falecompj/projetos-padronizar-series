@@ -17,6 +17,9 @@ import zipfile
 
 SITE = 'https://legendas.net'
 BASE = SITE + '/api/v1'
+# o urllib se apresenta como 'Python-urllib' e alguns servidores respondem 403 a isso; o projeto Legendas
+# usa 'requests', que passa. Um User-Agent comum resolve.
+USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36'
 PAUSA = 2.3            # s entre requisicoes (limite da API: busca 30/min)
 MAX_PAGINAS_SERIE = 4  # paginas lidas ao procurar a serie pelo nome (25 legendas cada)
 
@@ -28,6 +31,25 @@ class LegendasErro(Exception):
 def _norm(txt):
     txt = unicodedata.normalize('NFKD', txt or '').encode('ascii', 'ignore').decode()
     return re.sub(r'[^a-z0-9]+', '', txt.lower())
+
+
+def _id(item):
+    try:
+        return int(item.get('id'))
+    except (TypeError, ValueError):
+        return 0
+
+
+CAMPOS_DATA = ('created_at', 'uploaded_at', 'updated_at', 'upload_date', 'date', 'data', 'created', 'uploaded')
+
+
+def data_envio(item):
+    """Data de envio (AAAA-MM-DD) se a API trouxer algum campo de data; senao ''."""
+    for c in CAMPOS_DATA:
+        v = item.get(c)
+        if isinstance(v, str) and len(v) >= 10 and v[:4].isdigit():
+            return v[:10]
+    return ''
 
 
 class Cliente:
@@ -44,7 +66,7 @@ class Cliente:
     def _http(self, metodo, url, corpo=None, auth=True, aceita='application/json'):
         for tentativa in range(3):
             self._pausa()
-            hdr = {'Accept': aceita}
+            hdr = {'Accept': aceita, 'User-Agent': USER_AGENT}
             dados = None
             if corpo is not None:
                 dados = json.dumps(corpo).encode()
@@ -99,6 +121,16 @@ class Cliente:
                 break
         exatas = [t for t in contagem if _norm(nomes[t]) == alvo]
         return max(exatas, key=lambda t: contagem[t]) if exatas else None
+
+    def legendas_da_serie(self, tmdb_id, paginas=3):
+        """Legendas mais recentes da serie (ids maiores = enviadas depois), mais novas primeiro."""
+        todas = []
+        for pag in range(1, paginas + 1):
+            itens, mais = self.buscar(pagina=pag, tmdb_id=tmdb_id)
+            todas.extend(i for i in itens if i.get('path') and i.get('season') is not None and i.get('episode') is not None)
+            if not mais:
+                break
+        return sorted(todas, key=lambda i: _id(i), reverse=True)
 
     def legendas_do_episodio(self, tmdb_id, temporada, episodio):
         itens, _ = self.buscar(tmdb_id=tmdb_id, tv_season=temporada, tv_episode=episodio)

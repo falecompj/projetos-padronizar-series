@@ -58,19 +58,19 @@ Gera `dist\PadronizarSeries.exe` e, por padrão, move para `C:\Automações` (a 
 - Nada fica fixo no código: nomes de séries e grupos ficam nos arquivos de configuração.
 - Arquivos de vídeo e legenda não vão para o Git (o `.gitignore` ignora `.exe`, `.env`, `build` e `dist`).
 
-## Aba "Legendas"
+## Aba "Legendas" (legendas novas)
 
-Lista os episodios das pastas dos grupos que estao **sem legenda** e procura no Legendas.net pelo nome da propria serie (nada para digitar). A `.srt` e gravada ao lado do video, com o mesmo nome. Use "Procurar legendas de todos que faltam" ou selecione linhas e "Procurar so dos selecionados".
+Procura no Legendas.net, **sem digitar nada**, legendas novas das series que estao nos grupos (`padronizar_grupos.txt` e pastas Eu / Eu e Esposa). Clique em *Buscar legendas novas*; a lista mostra serie, episodio, data de envio (quando a API informa), a versao e a situacao (video sem legenda / video com legenda / sem o video ainda). Selecione e use *Baixar selecionadas* (grava a `.srt` ao lado do video; a antiga, se existir, vai para `_Organizador\backups_legendas`) ou *Ignorar selecionadas*.
 
-Requer `LEGENDAS_EMAIL` e `LEGENDAS_SENHA` no `.env` (o mesmo de `C:\Projetos\.env` usado pelo projeto Legendas). Usa so a biblioteca padrao (`legendas_serie.py`). Limites da API: busca 30/min (o programa espera ~2 s entre consultas). So baixa legenda do episodio exato; pacotes de temporada e `.rar` nao sao usados.
+"Nova" = enviada depois do que voce ja baixou/ignorou (guardado em `_Organizador\legendas_estado.json`). Na primeira busca de cada serie valem as 10 legendas mais recentes. Requer `LEGENDAS_EMAIL` e `LEGENDAS_SENHA` no `.env` (o mesmo de `C:\Projetos\.env`). Usa so a biblioteca padrao (`legendas_serie.py`). Limite da API: busca 30/min (o programa espera ~2 s entre consultas).
 
 <!-- AUTO:INICIO (gerado por atualizar_git.ps1 - nao edite entre os marcadores) -->
 ## Estrutura do repositorio (gerada automaticamente)
 
 - Pasta: `padronizar-series`
 - Repositorio: falecompj/projetos-padronizar-series
-- Arquivos versionados: 33
-- Por tipo: .bak (21), .ps1 (4), .py (3), .ico (2), .gitignore (1), .md (1), .spec (1)
+- Arquivos versionados: 35
+- Por tipo: .bak (23), .ps1 (4), .py (3), .ico (2), .gitignore (1), .md (1), .spec (1)
 
 ### Executaveis (gerar_exes.ps1)
 
@@ -89,5 +89,5 @@ Requer `LEGENDAS_EMAIL` e `LEGENDAS_SENHA` no `.env` (o mesmo de `C:\Projetos\.e
 
 ### Subpastas
 
-- `backups/` (25 arquivo(s))
+- `backups/` (27 arquivo(s))
 <!-- AUTO:FIM -->

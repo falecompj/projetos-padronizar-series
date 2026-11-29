@@ -13,6 +13,7 @@ O log (renomeacao_log.csv) tem o mesmo formato do script PowerShell, entao o des
 Somente biblioteca padrao (tkinter).
 """
 import csv
+import json
 import os
 import re
 import shutil
@@ -20,6 +21,7 @@ import sys
 import queue
 import threading
 import time
+import traceback
 from datetime import datetime
 
 try:
@@ -33,7 +35,7 @@ try:
 except ImportError:  # permite importar a logica sem interface (testes)
     tk = None
 
-VERSAO = '2026.11.29-c (aba Legendas)'   # aparece no titulo da janela: confira para saber o que esta rodando
+VERSAO = '2026.11.29-d (legendas novas)'   # aparece no titulo da janela: confira para saber o que esta rodando
 EXTENSOES = {'.mkv', '.mp4', '.avi', '.srt', '.ass', '.sub', '.idx'}
 MINUSCULAS = {'a', 'an', 'and', 'as', 'at', 'but', 'by', 'de', 'do', 'da', 'das', 'dos', 'e',
               'for', 'in', 'of', 'on', 'or', 'the', 'to', 'with'}
@@ -671,13 +673,15 @@ class App(tk.Tk if tk else object):
 
 
 class AbaLegendas(ttk.Frame if tk else object):
-    """Aba 'Legendas': lista os episodios das pastas dos grupos que estao sem legenda e procura no
-    Legendas.net pelo nome da propria serie (nada para digitar). A .srt vai ao lado do video."""
+    """Aba 'Legendas': procura LEGENDAS NOVAS no Legendas.net das series que estao nos grupos
+    (Eu / Eu e Esposa), sem digitar nada. "Nova" = enviada depois da ultima vez que voce baixou/ignorou
+    (guardado em legendas_estado.json, na pasta _Organizador). Na primeira busca de cada serie valem as 10 mais recentes."""
+    PRIMEIRA_VEZ = 10
 
     def __init__(self, master, app):
         super().__init__(master)
         self.app = app
-        self.faltam = []
+        self.linhas = {}
         self.fila = queue.Queue()
         self.ativo = False
         self.parar = False
@@ -685,21 +689,24 @@ class AbaLegendas(ttk.Frame if tk else object):
 
         barra = ttk.Frame(self, padding=(10, 10, 10, 4))
         barra.pack(fill='x')
-        ttk.Button(barra, text='Atualizar lista', command=self.atualizar).pack(side='left')
-        self.btn_todas = ttk.Button(barra, text='Procurar legendas de todos que faltam', command=lambda: self.procurar(False))
-        self.btn_todas.pack(side='left', padx=6)
-        self.btn_sel = ttk.Button(barra, text='Procurar so dos selecionados', command=lambda: self.procurar(True))
-        self.btn_sel.pack(side='left')
-        self.btn_parar = ttk.Button(barra, text='Parar', command=self.parar_busca, state='disabled')
+        self.btn_buscar = ttk.Button(barra, text='Buscar legendas novas', command=self.buscar)
+        self.btn_buscar.pack(side='left')
+        self.btn_baixar = ttk.Button(barra, text='Baixar selecionadas', command=self.baixar)
+        self.btn_baixar.pack(side='left', padx=6)
+        self.btn_ign = ttk.Button(barra, text='Ignorar selecionadas', command=self.ignorar)
+        self.btn_ign.pack(side='left')
+        self.btn_parar = ttk.Button(barra, text='Parar', command=lambda: setattr(self, 'parar', True), state='disabled')
         self.btn_parar.pack(side='left', padx=6)
-        ttk.Label(self, text='Mostra os episodios dos grupos (Eu / Eu e Esposa) que ainda nao tem legenda. '
+        ttk.Label(self, text='Procura, em todas as series dos grupos, legendas enviadas depois da ultima busca. '
                              'Credenciais: LEGENDAS_EMAIL e LEGENDAS_SENHA no .env.',
                   padding=(10, 0)).pack(fill='x')
 
         quadro = ttk.Frame(self, padding=(10, 6))
         quadro.pack(fill='both', expand=True)
-        self.tree = ttk.Treeview(quadro, columns=('grupo', 'serie', 'ep', 'sit'), show='headings', selectmode='extended')
-        for c, t, w in (('grupo', 'Grupo', 120), ('serie', 'Serie', 300), ('ep', 'Episodio', 90), ('sit', 'Situacao', 380)):
+        cols = (('grupo', 'Grupo', 100), ('serie', 'Serie', 220), ('ep', 'Episodio', 80), ('env', 'Enviada', 85),
+                ('rel', 'Versao (release)', 240), ('sit', 'Situacao', 230))
+        self.tree = ttk.Treeview(quadro, columns=[c[0] for c in cols], show='headings', selectmode='extended')
+        for c, t, w in cols:
             self.tree.heading(c, text=t)
             self.tree.column(c, width=w, anchor='w')
         sb = ttk.Scrollbar(quadro, orient='vertical', command=self.tree.yview)
@@ -711,109 +718,223 @@ class AbaLegendas(ttk.Frame if tk else object):
         ttk.Label(self, textvariable=self.var_msg, anchor='w', padding=(10, 4)).pack(fill='x')
 
     def atualizar(self):
-        if self.ativo:
-            return
-        try:
-            self.faltam = episodios_sem_legenda(listar_biblioteca(self.app.pasta))
-        except OSError as e:
-            self.var_msg.set(f'Erro ao ler a pasta: {e}')
-            return
-        self.tree.delete(*self.tree.get_children())
-        for i, e in enumerate(self.faltam):
-            self.tree.insert('', 'end', iid=str(i), values=(e['grupo'], e['serie'],
-                             f"S{e['temporada']:02d}E{e['episodio']:02d}", 'sem legenda'))
-        series = len({e['serie'] for e in self.faltam})
-        self.var_msg.set(f'{len(self.faltam)} episodio(s) sem legenda em {series} serie(s).' if self.faltam
-                         else 'Todos os episodios ja tem legenda.')
+        pass        # a busca e sob demanda (consulta a internet)
 
-    def procurar(self, so_selecionados):
-        if self.ativo:
-            return
+    # ---- estado (o que ja foi visto)
+    def _arq_estado(self):
+        return os.path.join(dir_cfg(self.app.pasta), 'legendas_estado.json')
+
+    def _ler_estado(self):
+        try:
+            with open(self._arq_estado(), encoding='utf-8') as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return {}
+
+    def _gravar_estado(self, est):
+        try:
+            os.makedirs(dir_cfg(self.app.pasta), exist_ok=True)
+            with open(self._arq_estado(), 'w', encoding='utf-8') as f:
+                json.dump(est, f, ensure_ascii=False, indent=1)
+        except OSError:
+            pass
+
+    def _travar(self, ocupado):
+        self.ativo = ocupado
+        for b in (self.btn_buscar, self.btn_baixar, self.btn_ign):
+            b.configure(state='disabled' if ocupado else 'normal')
+        self.btn_parar.configure(state='normal' if ocupado else 'disabled')
+
+    def _credenciais(self):
         if legendas_serie is None:
             messagebox.showerror('Legendas', 'Modulo legendas_serie.py nao encontrado ao lado do programa.')
-            return
+            return None
         email, senha = legendas_serie.credenciais(env_dicts(self.app.pasta))
         if not email or not senha:
             messagebox.showwarning('Legendas', 'Defina LEGENDAS_EMAIL e LEGENDAS_SENHA no .env '
                                    '(por exemplo em C:\\Projetos\\.env) e tente de novo.')
+            return None
+        return email, senha
+
+    # ---- buscar
+    def buscar(self):
+        if self.ativo:
             return
-        if so_selecionados:
-            alvo = [self.faltam[int(i)] for i in self.tree.selection()]
-        else:
-            alvo = list(self.faltam)
-        if not alvo:
-            self.var_msg.set('Nada para procurar.')
+        cred = self._credenciais()
+        if not cred:
             return
-        self.ativo, self.parar = True, False
-        for b in (self.btn_todas, self.btn_sel):
-            b.configure(state='disabled')
-        self.btn_parar.configure(state='normal')
-        ids = {id(e): i for i, e in enumerate(self.faltam)}
-        threading.Thread(target=self.trabalho, args=(email, senha, [(ids[id(e)], e) for e in alvo]), daemon=True).start()
+        try:
+            eps = listar_biblioteca(self.app.pasta)
+            cfg = dir_cfg(self.app.pasta)
+            grupos = ler_config(os.path.join(cfg, 'padronizar_grupos.txt'))
+        except OSError as e:
+            self.var_msg.set(f'Erro ao ler a pasta: {e}')
+            return
+        series = {}        # serie (minusculas) -> (nome, grupo)
+        for nome, g in grupos.items():
+            if nome_seguro(g):
+                series[nome.lower()] = (nome, nome_seguro(g))
+        for e in eps:
+            series.setdefault(e['serie'].lower(), (e['serie'], e['grupo']))
+        self.tree.delete(*self.tree.get_children())
+        self.linhas = {}
+        self._travar(True)
+        self.parar = False
+        threading.Thread(target=self.trabalho_busca, args=(cred, sorted(series.values()), eps, self._ler_estado()), daemon=True).start()
         self.after(150, self.drenar)
 
-    def parar_busca(self):
-        self.parar = True
-
-    def trabalho(self, email, senha, alvo):
-        """Roda em outra thread: so coloca mensagens na fila (a tela e atualizada em drenar)."""
-        cli = legendas_serie.Cliente(email, senha)
-        series = {}        # nome da serie -> tmdb_id (ou None)
+    def trabalho_busca(self, cred, series, eps, estado):
+        cli = legendas_serie.Cliente(*cred)
+        por_ep = {(e['serie'].lower(), e['temporada'], e['episodio']): e for e in eps}
         try:
-            for n, (idx, e) in enumerate(alvo, 1):
+            for n, (nome, grupo) in enumerate(series, 1):
                 if self.parar:
                     break
-                self.fila.put(('sit', idx, 'procurando...', '', f'Procurando {n}/{len(alvo)}: {e["serie"]}'))
+                self.fila.put(('msg', f'Procurando {n}/{len(series)}: {nome} (cada serie leva ~20 s; limite da API)'))
                 try:
-                    if e['serie'] not in series:
-                        series[e['serie']] = cli.achar_serie(e['serie'])
-                    tid = series[e['serie']]
+                    est = estado.get(nome.lower()) or {}
+                    tid = est.get('tmdb') or cli.achar_serie(nome)
                     if tid is None:
-                        self.fila.put(('sit', idx, 'serie nao encontrada no Legendas.net', 'erro', ''))
+                        self.fila.put(('resumo', nome, grupo, 'serie nao encontrada no Legendas.net', 'erro'))
                         continue
-                    itens = cli.legendas_do_episodio(tid, e['temporada'], e['episodio'])
-                    if not itens:
-                        self.fila.put(('sit', idx, 'nenhuma legenda para este episodio (ainda)', 'erro', ''))
-                        continue
-                    destino = os.path.splitext(e['video'])[0] + '.srt'
-                    cli.baixar_srt(itens[0], destino)
-                    self.fila.put(('sit', idx, f'baixada ({len(itens)} opcao(oes)): {os.path.basename(destino)}', 'ok', ''))
+                    est['tmdb'] = tid
+                    estado[nome.lower()] = est
+                    itens = cli.legendas_da_serie(tid)
+                    if 'piso' not in est:
+                        ids = sorted((legendas_serie._id(i) for i in itens), reverse=True)
+                        est = {'piso': (ids[min(self.PRIMEIRA_VEZ, len(ids)) - 1] if ids else 0), 'tratadas': []}
+                        estado[nome.lower()] = est
+                        self.fila.put(('estado', estado))
+                    novas = [i for i in itens if legendas_serie._id(i) >= est['piso'] and legendas_serie._id(i) not in est['tratadas']]
+                    melhor = {}
+                    for i in novas:        # um por episodio (a mais recente); conta as opcoes
+                        k = (i['season'], i['episode'])
+                        melhor.setdefault(k, [i, 0])[1] += 1
+                    self.fila.put(('resumo', nome, grupo,
+                                   f'{len(melhor)} episodio(s) com legenda nova' if melhor else 'nenhuma legenda nova',
+                                   'ok' if melhor else ''))
+                    for (t, ep), (it, qtd) in sorted(melhor.items()):
+                        e = por_ep.get((nome.lower(), t, ep))
+                        video = next((a for a in (e['arquivos'] if e else [])
+                                      if os.path.splitext(a)[1].lower() in ('.mkv', '.mp4', '.avi')), None)
+                        tem_srt = bool(e) and any(os.path.splitext(a)[1].lower() in LEGENDAS for a in e['arquivos'])
+                        sit = ('sem o video ainda' if not video else
+                               ('video com legenda (esta e mais nova)' if tem_srt else 'video SEM legenda'))
+                        if qtd > 1:
+                            sit += f' - {qtd} versoes'
+                        self.fila.put(('linha', dict(serie=nome, grupo=grupo, temporada=t, episodio=ep, item=it,
+                                                     video=video, tem_srt=tem_srt, sit=sit)))
                 except legendas_serie.LegendasErro as ex:
-                    self.fila.put(('sit', idx, f'erro: {ex}', 'erro', ''))
-                    if 'login' in str(ex).lower() or 'HTTP 401' in str(ex):
+                    self._log_erro(nome, traceback.format_exc())
+                    self.fila.put(('resumo', nome, grupo, f'erro: {ex}', 'erro'))
+                    if '/login' in str(ex):
+                        self.fila.put(('msg', 'Login recusado: confira LEGENDAS_EMAIL / LEGENDAS_SENHA no .env.'))
                         break
-                except Exception as ex:      # nao derruba a busca por causa de um episodio
-                    self.fila.put(('sit', idx, f'erro: {ex}', 'erro', ''))
+                except Exception as ex:
+                    self._log_erro(nome, traceback.format_exc())
+                    self.fila.put(('resumo', nome, grupo, f'erro: {ex}', 'erro'))
+            self.fila.put(('estado', estado))
         finally:
-            self.fila.put(('fim',))
+            self.fila.put(('fim', 'busca'))
 
+    def _log_erro(self, nome, texto):
+        try:
+            with open(os.path.join(dir_cfg(self.app.pasta), 'legendas_erros.log'), 'a', encoding='utf-8') as f:
+                f.write(f"{datetime.now():%Y-%m-%d %H:%M:%S} {nome}\n{texto}\n")
+        except OSError:
+            pass
+
+    # ---- baixar / ignorar
+    def baixar(self):
+        if self.ativo:
+            return
+        sel = [i for i in self.tree.selection() if i in self.linhas]
+        if not sel:
+            self.var_msg.set('Selecione as legendas na lista (Ctrl/Shift para varias).')
+            return
+        cred = self._credenciais()
+        if not cred:
+            return
+        self._travar(True)
+        self.parar = False
+        threading.Thread(target=self.trabalho_baixar, args=(cred, sel, self._ler_estado()), daemon=True).start()
+        self.after(150, self.drenar)
+
+    def trabalho_baixar(self, cred, sel, estado):
+        cli = legendas_serie.Cliente(*cred)
+        try:
+            for iid in sel:
+                if self.parar:
+                    break
+                L = self.linhas[iid]
+                if not L['video']:
+                    self.fila.put(('sit', iid, 'sem o video: nada baixado (aguarde o video)', 'erro'))
+                    continue
+                destino = os.path.splitext(L['video'])[0] + '.srt'
+                try:
+                    if os.path.exists(destino):         # guarda a antiga antes de trocar
+                        bk = os.path.join(dir_cfg(self.app.pasta), 'backups_legendas')
+                        os.makedirs(bk, exist_ok=True)
+                        shutil.copy2(destino, os.path.join(bk, datetime.now().strftime('%Y%m%d-%H%M%S_') + os.path.basename(destino)))
+                    cli.baixar_srt(L['item'], destino)
+                    est = estado.setdefault(L['serie'].lower(), {'piso': 0, 'tratadas': []})
+                    est['tratadas'].append(legendas_serie._id(L['item']))
+                    self.fila.put(('estado', estado))
+                    self.fila.put(('sit', iid, 'baixada: ' + os.path.basename(destino), 'ok'))
+                except Exception as ex:
+                    self.fila.put(('sit', iid, f'erro: {ex}', 'erro'))
+        finally:
+            self.fila.put(('fim', 'baixar'))
+
+    def ignorar(self):
+        sel = [i for i in self.tree.selection() if i in self.linhas]
+        estado = self._ler_estado()
+        for iid in sel:
+            L = self.linhas.pop(iid)
+            est = estado.setdefault(L['serie'].lower(), {'piso': 0, 'tratadas': []})
+            est['tratadas'].append(legendas_serie._id(L['item']))
+            self.tree.delete(iid)
+        self._gravar_estado(estado)
+        self.var_msg.set(f'{len(sel)} ignorada(s): nao aparecem mais como novas.')
+
+    # ---- fila -> tela
     def drenar(self):
-        fim = False
+        fim = None
         try:
             while True:
                 m = self.fila.get_nowait()
                 if m[0] == 'fim':
-                    fim = True
-                    continue
-                _, idx, texto, tag, msg = m
-                if self.tree.exists(str(idx)):
-                    self.tree.set(str(idx), 'sit', texto)
-                    self.tree.item(str(idx), tags=(tag,) if tag else ())
-                    self.tree.see(str(idx))
-                if msg:
-                    self.var_msg.set(msg)
+                    fim = m[1]
+                elif m[0] == 'msg':
+                    self.var_msg.set(m[1])
+                elif m[0] == 'estado':
+                    self._gravar_estado(m[1])
+                elif m[0] == 'resumo':
+                    _, nome, grupo, texto, tag = m
+                    self.tree.insert('', 'end', values=(grupo, nome, '', '', '', texto), tags=(tag,) if tag else ())
+                elif m[0] == 'linha':
+                    L = m[1]
+                    iid = self.tree.insert('', 'end', values=(
+                        L['grupo'], L['serie'], f"S{L['temporada']:02d}E{L['episodio']:02d}",
+                        legendas_serie.data_envio(L['item']), L['item'].get('release_name') or '', L['sit']))
+                    self.linhas[iid] = L
+                elif m[0] == 'sit':
+                    _, iid, texto, tag = m
+                    if self.tree.exists(iid):
+                        self.tree.set(iid, 'sit', texto)
+                        self.tree.item(iid, tags=(tag,))
         except queue.Empty:
             pass
-        if not fim:
+        if fim is None:
             self.after(150, self.drenar)
             return
-        self.ativo = False
-        for b in (self.btn_todas, self.btn_sel):
-            b.configure(state='normal')
-        self.btn_parar.configure(state='disabled')
-        baixadas = sum(1 for i in self.tree.get_children() if 'ok' in self.tree.item(i, 'tags'))
-        self.var_msg.set(f'Concluido: {baixadas} legenda(s) baixada(s). As que falharam ficam marcadas em laranja.')
-        self.app.biblioteca.atualizar()
+        self._travar(False)
+        if fim == 'busca':
+            n = len(self.linhas)
+            self.var_msg.set(f'{n} legenda(s) nova(s) encontrada(s).' if n else 'Nenhuma legenda nova desde a ultima busca.')
+        else:
+            self.var_msg.set('Download concluido. Verde = baixada; laranja = nao foi possivel.')
+            self.app.biblioteca.atualizar()
 
 
 class Biblioteca(ttk.Frame if tk else object):
