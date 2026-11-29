@@ -58,13 +58,19 @@ Gera `dist\PadronizarSeries.exe` e, por padrão, move para `C:\Automações` (a 
 - Nada fica fixo no código: nomes de séries e grupos ficam nos arquivos de configuração.
 - Arquivos de vídeo e legenda não vão para o Git (o `.gitignore` ignora `.exe`, `.env`, `build` e `dist`).
 
+## Aba "Legendas"
+
+Lista os episodios das pastas dos grupos que estao **sem legenda** e procura no Legendas.net pelo nome da propria serie (nada para digitar). A `.srt` e gravada ao lado do video, com o mesmo nome. Use "Procurar legendas de todos que faltam" ou selecione linhas e "Procurar so dos selecionados".
+
+Requer `LEGENDAS_EMAIL` e `LEGENDAS_SENHA` no `.env` (o mesmo de `C:\Projetos\.env` usado pelo projeto Legendas). Usa so a biblioteca padrao (`legendas_serie.py`). Limites da API: busca 30/min (o programa espera ~2 s entre consultas). So baixa legenda do episodio exato; pacotes de temporada e `.rar` nao sao usados.
+
 <!-- AUTO:INICIO (gerado por atualizar_git.ps1 - nao edite entre os marcadores) -->
 ## Estrutura do repositorio (gerada automaticamente)
 
 - Pasta: `padronizar-series`
 - Repositorio: falecompj/projetos-padronizar-series
-- Arquivos versionados: 31
-- Por tipo: .bak (20), .ps1 (4), .ico (2), .py (2), .gitignore (1), .md (1), .spec (1)
+- Arquivos versionados: 33
+- Por tipo: .bak (21), .ps1 (4), .py (3), .ico (2), .gitignore (1), .md (1), .spec (1)
 
 ### Executaveis (gerar_exes.ps1)
 
@@ -76,11 +82,12 @@ Gera `dist\PadronizarSeries.exe` e, por padrão, move para `C:\Automações` (a 
 
 - `gerar_exes.ps1`
 - `icone.ico`
+- `legendas_serie.py`
 - `mover_para_projetos.ps1`
 - `padronizar_nomes_gui.py`
 - `PadronizarSeries.spec`
 
 ### Subpastas
 
-- `backups/` (24 arquivo(s))
+- `backups/` (25 arquivo(s))
 <!-- AUTO:FIM -->
