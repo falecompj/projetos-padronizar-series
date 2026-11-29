@@ -26,6 +26,7 @@ try:
 except ImportError:  # permite importar a logica sem interface (testes)
     tk = None
 
+VERSAO = '2026.11.29-b (abas Eu / Eu e Esposa)'   # aparece no titulo da janela: confira para saber o que esta rodando
 EXTENSOES = {'.mkv', '.mp4', '.avi', '.srt', '.ass', '.sub', '.idx'}
 MINUSCULAS = {'a', 'an', 'and', 'as', 'at', 'but', 'by', 'de', 'do', 'da', 'das', 'dos', 'e',
               'for', 'in', 'of', 'on', 'or', 'the', 'to', 'with'}
@@ -448,7 +449,7 @@ class App(tk.Tk if tk else object):
         self.itens = []
         self.vistos = {}
         self.forcado = False
-        self.title('Padronizar series')
+        self.title(f'Padronizar series  -  versao {VERSAO}')
         self.aplicar_icone()
         self.geometry('980x680')
         self.minsize(760, 520)
@@ -647,7 +648,7 @@ class Biblioteca(ttk.Frame if tk else object):
         self.colunas = 0
         self.var_busca = tk.StringVar()
         self.var_lixeira = tk.BooleanVar(value=True)
-        self.var_confirma = tk.BooleanVar(value=True)
+        self.var_confirma = tk.BooleanVar(value=True)    # padrao: pergunta antes de apagar
         self.var_msg = tk.StringVar()
         self.var_cont = tk.StringVar()
 
@@ -659,7 +660,15 @@ class Biblioteca(ttk.Frame if tk else object):
         ttk.Button(topo, text='Atualizar', command=self.atualizar).pack(side='left')
         ttk.Checkbutton(topo, text='Enviar para a Lixeira', variable=self.var_lixeira).pack(side='left', padx=(18, 0))
         ttk.Checkbutton(topo, text='Perguntar antes de apagar', variable=self.var_confirma).pack(side='left', padx=10)
-        ttk.Label(topo, textvariable=self.var_cont, font=('Segoe UI', 10, 'bold')).pack(side='left', padx=(18, 0))
+
+        ttk.Label(self, textvariable=self.var_cont, font=('Segoe UI', 10, 'bold'), padding=(10, 0, 10, 2)).pack(fill='x')
+
+        # abas por grupo (Todos / Eu / Eu e Esposa ...): so a barra de abas, os cartoes ficam logo abaixo
+        self.abas_grupo = ttk.Notebook(self)
+        self.abas_grupo.pack(fill='x', padx=10)
+        self._abas = []                 # nomes dos grupos, na ordem das abas (a aba 0 e "Todos")
+        self._montando = False
+        self.abas_grupo.bind('<<NotebookTabChanged>>', lambda e: None if self._montando else self.desenhar())
 
         corpo = ttk.Frame(self)
         corpo.pack(fill='both', expand=True, padx=10, pady=6)
@@ -691,13 +700,44 @@ class Biblioteca(ttk.Frame if tk else object):
         except OSError as e:
             self.var_msg.set(f'Erro ao ler a pasta: {e}')
             return
+        self.montar_abas_grupo()
         self.desenhar()
+
+    def grupo_atual(self):
+        """Grupo da aba selecionada (None = Todos)."""
+        try:
+            i = self.abas_grupo.index(self.abas_grupo.select())
+        except tk.TclError:
+            return None
+        return self._abas[i - 1] if 0 < i <= len(self._abas) else None
+
+    def montar_abas_grupo(self):
+        """Uma aba por grupo existente (Eu primeiro, depois Eu e Esposa e os demais), mais 'Todos'."""
+        cont = contar_por_grupo(self.eps)
+        nomes = sorted(cont, key=lambda n: (n.lower() != 'eu', n.lower() != 'eu e esposa', n.lower()))
+        atual = self.grupo_atual()
+        self._montando = True
+        try:
+            if nomes != self._abas or len(self.abas_grupo.tabs()) != len(nomes) + 1:
+                for t in self.abas_grupo.tabs():
+                    self.abas_grupo.forget(t)
+                self._abas = nomes
+                for _ in range(len(nomes) + 1):
+                    self.abas_grupo.add(ttk.Frame(self.abas_grupo, height=1), text='')
+                if atual in nomes:
+                    self.abas_grupo.select(nomes.index(atual) + 1)
+            self.abas_grupo.tab(0, text=f'Todos ({len(self.eps)})')
+            for i, g in enumerate(nomes, start=1):
+                self.abas_grupo.tab(i, text=f'{g} ({cont[g][0]})')
+        finally:
+            self._montando = False
 
     def desenhar(self):
         for w in self.area.winfo_children():
             w.destroy()
         busca = self.var_busca.get().strip().lower()
-        lista = [e for e in self.eps if busca in e['serie'].lower()]
+        grupo = self.grupo_atual()
+        lista = [e for e in self.eps if busca in e['serie'].lower() and (grupo is None or e['grupo'] == grupo)]
         self.colunas = max(1, self.canvas.winfo_width() // (self.LARGURA + 12))
         for i in range(self.colunas):
             self.area.columnconfigure(i, weight=1, uniform='cartao')
@@ -706,10 +746,11 @@ class Biblioteca(ttk.Frame if tk else object):
         total = len(self.eps)
         self.var_cont.set(self.quantitativos())
         self.var_msg.set(f'{len(lista)} episodio(s) para assistir' + (f' (de {total})' if len(lista) != total else '')
+                         + (f' em "{grupo}"' if grupo else '')
                          + f'.  Atualizado as {datetime.now():%H:%M:%S}.')
 
     def quantitativos(self):
-        """'Eu: N  |  Eu e Esposa: N  |  Total: N' (episodios) - de todos os episodios, sem considerar a busca."""
+        """'Eu: N episodios (S series)  |  Eu e Esposa: ...' - de todos os episodios, sem considerar a busca."""
         cont = contar_por_grupo(self.eps)
         nomes = sorted(cont, key=lambda n: (n.lower() != 'eu', n.lower() != 'eu e esposa', n.lower()))
         partes = [f"{g}: {cont[g][0]}" for g in nomes]
@@ -753,6 +794,7 @@ class Biblioteca(ttk.Frame if tk else object):
 PASTA_PADRAO_EXE = r'C:\Séries'
 
 
+
 def ler_env(caminho):
     """Le um .env simples (CHAVE=valor); devolve dict (vazio se nao existir)."""
     env = {}
@@ -768,22 +810,16 @@ def ler_env(caminho):
 
 
 def pasta_das_series():
-    """Pasta das series, nesta ordem:
-    1) argumento da linha de comando;
-    2) variavel SERIES_PASTA (ambiente, ou .env ao lado do script/.exe, ou na pasta acima, ex.: C:\\Projetos\\.env);
-    3) C:\\Séries, se existir;
-    4) a pasta do proprio script/.exe (uso antigo: o programa dentro da pasta das series)."""
+    """1) argumento da linha de comando; 2) como .exe (pode estar em outra pasta, ex.: C:\\Automacoes): variavel
+    SERIES_PASTA (ambiente ou .env ao lado do .exe), senao C:\\Séries; 3) como .py: a pasta do proprio script."""
     if len(sys.argv) > 1 and os.path.isdir(sys.argv[1]):
         return os.path.abspath(sys.argv[1])
-    base = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, 'frozen', False) else __file__))
-    cand = os.environ.get('SERIES_PASTA')
-    for d in (base, os.path.dirname(base)):
-        if not cand:
-            cand = ler_env(os.path.join(d, '.env')).get('SERIES_PASTA')
-    for c in (cand, PASTA_PADRAO_EXE):
-        if c and os.path.isdir(c):
-            return os.path.abspath(c)
-    return base
+    if getattr(sys, 'frozen', False):
+        ao_lado = ler_env(os.path.join(os.path.dirname(sys.executable), '.env'))
+        cand = os.environ.get('SERIES_PASTA') or ao_lado.get('SERIES_PASTA') or PASTA_PADRAO_EXE
+        if os.path.isdir(cand):
+            return os.path.abspath(cand)
+    return os.path.dirname(os.path.abspath(sys.argv[0]))
 
 
 def main():
