@@ -22,7 +22,7 @@ import queue
 import threading
 import time
 import traceback
-from datetime import datetime
+from datetime import datetime, timedelta
 
 try:
     import legendas_serie
@@ -35,7 +35,7 @@ try:
 except ImportError:  # permite importar a logica sem interface (testes)
     tk = None
 
-VERSAO = '2026.11.29-d (legendas novas)'   # aparece no titulo da janela: confira para saber o que esta rodando
+VERSAO = '2026.11.29-e (periodo nas legendas)'   # aparece no titulo da janela: confira para saber o que esta rodando
 EXTENSOES = {'.mkv', '.mp4', '.avi', '.srt', '.ass', '.sub', '.idx'}
 MINUSCULAS = {'a', 'an', 'and', 'as', 'at', 'but', 'by', 'de', 'do', 'da', 'das', 'dos', 'e',
               'for', 'in', 'of', 'on', 'or', 'the', 'to', 'with'}
@@ -677,6 +677,21 @@ class AbaLegendas(ttk.Frame if tk else object):
     (Eu / Eu e Esposa), sem digitar nada. "Nova" = enviada depois da ultima vez que voce baixou/ignorou
     (guardado em legendas_estado.json, na pasta _Organizador). Na primeira busca de cada serie valem as 10 mais recentes."""
     PRIMEIRA_VEZ = 10
+    PERIODOS = ['Desde a ultima busca', 'Hoje', 'Desde ontem', 'Ultimos 3 dias', 'Ultimos 7 dias',
+                'Ultimos 30 dias', 'Desde a data (AAAA-MM-DD) ->']
+
+    def _corte(self):
+        """Data minima (AAAA-MM-DD) do periodo escolhido; None = 'desde a ultima busca'; False = data invalida."""
+        p, hoje = self.var_per.get(), datetime.now()
+        dias = {'Hoje': 0, 'Desde ontem': 1, 'Ultimos 3 dias': 2, 'Ultimos 7 dias': 6, 'Ultimos 30 dias': 29}
+        if p in dias:
+            return (hoje - timedelta(days=dias[p])).strftime('%Y-%m-%d')
+        if p == self.PERIODOS[-1]:
+            try:
+                return datetime.strptime(self.var_data.get().strip(), '%Y-%m-%d').strftime('%Y-%m-%d')
+            except ValueError:
+                return False
+        return None
 
     def __init__(self, master, app):
         super().__init__(master)
@@ -691,6 +706,15 @@ class AbaLegendas(ttk.Frame if tk else object):
         barra.pack(fill='x')
         self.btn_buscar = ttk.Button(barra, text='Buscar legendas novas', command=self.buscar)
         self.btn_buscar.pack(side='left')
+        ttk.Label(barra, text='Periodo:').pack(side='left', padx=(14, 4))
+        self.var_per = tk.StringVar(value=self.PERIODOS[0])
+        cb = ttk.Combobox(barra, textvariable=self.var_per, values=self.PERIODOS, state='readonly', width=22)
+        cb.pack(side='left')
+        self.var_data = tk.StringVar(value=datetime.now().strftime('%Y-%m-%d'))
+        self.ent_data = ttk.Entry(barra, textvariable=self.var_data, width=11, state='disabled')
+        self.ent_data.pack(side='left', padx=4)
+        cb.bind('<<ComboboxSelected>>', lambda e: self.ent_data.configure(
+            state='normal' if self.var_per.get() == self.PERIODOS[-1] else 'disabled'))
         self.btn_baixar = ttk.Button(barra, text='Baixar selecionadas', command=self.baixar)
         self.btn_baixar.pack(side='left', padx=6)
         self.btn_ign = ttk.Button(barra, text='Ignorar selecionadas', command=self.ignorar)
@@ -776,16 +800,22 @@ class AbaLegendas(ttk.Frame if tk else object):
                 series[nome.lower()] = (nome, nome_seguro(g))
         for e in eps:
             series.setdefault(e['serie'].lower(), (e['serie'], e['grupo']))
+        corte = self._corte()
+        if corte is False:
+            messagebox.showwarning('Legendas', 'Data invalida. Use AAAA-MM-DD, por exemplo 2026-11-29.')
+            return
         self.tree.delete(*self.tree.get_children())
         self.linhas = {}
         self._travar(True)
         self.parar = False
-        threading.Thread(target=self.trabalho_busca, args=(cred, sorted(series.values()), eps, self._ler_estado()), daemon=True).start()
+        threading.Thread(target=self.trabalho_busca, args=(cred, sorted(series.values()), eps, self._ler_estado(), corte), daemon=True).start()
         self.after(150, self.drenar)
 
-    def trabalho_busca(self, cred, series, eps, estado):
+    def trabalho_busca(self, cred, series, eps, estado, corte=None):
         cli = legendas_serie.Cliente(*cred)
         por_ep = {(e['serie'].lower(), e['temporada'], e['episodio']): e for e in eps}
+        hoje = datetime.now().strftime('%Y-%m-%d')
+        sem_data = 0
         try:
             for n, (nome, grupo) in enumerate(series, 1):
                 if self.parar:
@@ -802,16 +832,29 @@ class AbaLegendas(ttk.Frame if tk else object):
                     itens = cli.legendas_da_serie(tid)
                     if 'piso' not in est:
                         ids = sorted((legendas_serie._id(i) for i in itens), reverse=True)
-                        est = {'piso': (ids[min(self.PRIMEIRA_VEZ, len(ids)) - 1] if ids else 0), 'tratadas': []}
-                        estado[nome.lower()] = est
+                        est.update(piso=(ids[min(self.PRIMEIRA_VEZ, len(ids)) - 1] if ids else 0), tratadas=[])
                         self.fila.put(('estado', estado))
-                    novas = [i for i in itens if legendas_serie._id(i) >= est['piso'] and legendas_serie._id(i) not in est['tratadas']]
+                    # data de cada legenda: a da API, ou (se a API nao informa) o dia em que o programa a viu pela 1a vez
+                    vistas = est.setdefault('vistas', {})
+                    for i in itens:
+                        d = legendas_serie.data_envio(i)
+                        if not d:
+                            d = vistas.setdefault(str(legendas_serie._id(i)), hoje)
+                            sem_data += 1
+                            i['_data_vista'] = d
+                    if len(vistas) > 600:
+                        for k in sorted(vistas, key=int)[:len(vistas) - 600]:
+                            del vistas[k]
+                    if corte is None:
+                        novas = [i for i in itens if legendas_serie._id(i) >= est['piso'] and legendas_serie._id(i) not in est['tratadas']]
+                    else:
+                        novas = [i for i in itens if (legendas_serie.data_envio(i) or i.get('_data_vista', '')) >= corte]
                     melhor = {}
                     for i in novas:        # um por episodio (a mais recente); conta as opcoes
                         k = (i['season'], i['episode'])
                         melhor.setdefault(k, [i, 0])[1] += 1
                     self.fila.put(('resumo', nome, grupo,
-                                   f'{len(melhor)} episodio(s) com legenda nova' if melhor else 'nenhuma legenda nova',
+                                   f'{len(melhor)} episodio(s) com legenda nova' if melhor else 'nenhuma legenda no periodo',
                                    'ok' if melhor else ''))
                     for (t, ep), (it, qtd) in sorted(melhor.items()):
                         e = por_ep.get((nome.lower(), t, ep))
@@ -834,6 +877,9 @@ class AbaLegendas(ttk.Frame if tk else object):
                     self._log_erro(nome, traceback.format_exc())
                     self.fila.put(('resumo', nome, grupo, f'erro: {ex}', 'erro'))
             self.fila.put(('estado', estado))
+            if sem_data:
+                self.fila.put(('msg', 'A API nao informa a data de envio: o periodo usa o dia em que o programa viu a legenda '
+                                      'pela 1a vez (na 1a busca tudo conta como de hoje).'))
         finally:
             self.fila.put(('fim', 'busca'))
 
@@ -916,7 +962,7 @@ class AbaLegendas(ttk.Frame if tk else object):
                     L = m[1]
                     iid = self.tree.insert('', 'end', values=(
                         L['grupo'], L['serie'], f"S{L['temporada']:02d}E{L['episodio']:02d}",
-                        legendas_serie.data_envio(L['item']), L['item'].get('release_name') or '', L['sit']))
+                        legendas_serie.data_envio(L['item']) or ('vista ' + L['item'].get('_data_vista', '')).strip(), L['item'].get('release_name') or '', L['sit']))
                     self.linhas[iid] = L
                 elif m[0] == 'sit':
                     _, iid, texto, tag = m
@@ -931,7 +977,12 @@ class AbaLegendas(ttk.Frame if tk else object):
         self._travar(False)
         if fim == 'busca':
             n = len(self.linhas)
-            self.var_msg.set(f'{n} legenda(s) nova(s) encontrada(s).' if n else 'Nenhuma legenda nova desde a ultima busca.')
+            if n:
+                self.var_msg.set(f'{n} legenda(s) encontrada(s) no periodo.')
+            elif self.var_msg.get().startswith('A API nao informa'):
+                pass
+            else:
+                self.var_msg.set('Nenhuma legenda no periodo escolhido.')
         else:
             self.var_msg.set('Download concluido. Verde = baixada; laranja = nao foi possivel.')
             self.app.biblioteca.atualizar()
