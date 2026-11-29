@@ -1,0 +1,16 @@
+# Em qual grupo (pasta) cada serie fica. Formato:  Nome da Serie = Grupo
+# O nome da serie e comparado sem diferenciar maiusculas/minusculas.
+# Serie que nao estiver aqui NAO e movida (fica na raiz) e o script avisa.
+9-1-1 = Eu e Esposa
+9-1-1 Nashville = Eu e Esposa
+All Creatures Great and Small 2020 = Eu
+Boston Blue = Eu
+Chicago Fire = Eu e Esposa
+Chicago Med = Eu e Esposa
+Chicago P.D. = Eu
+CIA 2026 = Eu
+Fire Country = Eu
+S.W.A.T. Exiles = Eu
+Sheriff Country = Eu
+Line of Fire 2026 = Eu
+# Cupertino = ???   (serie nova: tire o # e troque ??? pelo grupo)

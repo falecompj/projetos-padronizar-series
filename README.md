@@ -63,8 +63,8 @@ Gera `dist\PadronizarSeries.exe` e, por padrão, move para `C:\Automações` (a 
 
 - Pasta: `padronizar-series`
 - Repositorio: falecompj/projetos-padronizar-series
-- Arquivos versionados: 5
-- Por tipo: .gitignore (1), .ico (1), .md (1), .py (1), .spec (1)
+- Arquivos versionados: 31
+- Por tipo: .bak (20), .ps1 (4), .ico (2), .py (2), .gitignore (1), .md (1), .spec (1)
 
 ### Executaveis (gerar_exes.ps1)
 
@@ -74,7 +74,13 @@ Gera `dist\PadronizarSeries.exe` e, por padrão, move para `C:\Automações` (a 
 
 ### Arquivos na raiz da pasta
 
+- `gerar_exes.ps1`
 - `icone.ico`
+- `mover_para_projetos.ps1`
 - `padronizar_nomes_gui.py`
 - `PadronizarSeries.spec`
+
+### Subpastas
+
+- `backups/` (24 arquivo(s))
 <!-- AUTO:FIM -->

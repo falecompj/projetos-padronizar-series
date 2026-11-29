@@ -810,16 +810,23 @@ def ler_env(caminho):
 
 
 def pasta_das_series():
-    """1) argumento da linha de comando; 2) como .exe (pode estar em outra pasta, ex.: C:\\Automacoes): variavel
-    SERIES_PASTA (ambiente ou .env ao lado do .exe), senao C:\\Séries; 3) como .py: a pasta do proprio script."""
+    """Onde estao as series (Eu / Eu e Esposa ...). Ordem:
+    1) argumento da linha de comando;
+    2) variavel SERIES_PASTA (ambiente, ou .env ao lado do programa, ou na pasta de cima, ex.: C:\\Projetos\\.env);
+    3) a propria pasta do programa, se ela tiver _Organizador (programa dentro da pasta das series);
+    4) C:\\Séries."""
     if len(sys.argv) > 1 and os.path.isdir(sys.argv[1]):
         return os.path.abspath(sys.argv[1])
-    if getattr(sys, 'frozen', False):
-        ao_lado = ler_env(os.path.join(os.path.dirname(sys.executable), '.env'))
-        cand = os.environ.get('SERIES_PASTA') or ao_lado.get('SERIES_PASTA') or PASTA_PADRAO_EXE
-        if os.path.isdir(cand):
-            return os.path.abspath(cand)
-    return os.path.dirname(os.path.abspath(sys.argv[0]))
+    base = os.path.dirname(sys.executable if getattr(sys, 'frozen', False) else os.path.abspath(sys.argv[0]))
+    cand = os.environ.get('SERIES_PASTA')
+    for pasta_env in (base, os.path.dirname(base)):
+        if not cand:
+            cand = ler_env(os.path.join(pasta_env, '.env')).get('SERIES_PASTA')
+    if cand and os.path.isdir(cand):
+        return os.path.abspath(cand)
+    if os.path.isdir(os.path.join(base, PASTA_FERRAMENTAS)):
+        return base
+    return PASTA_PADRAO_EXE
 
 
 def main():
