@@ -35,7 +35,7 @@ try:
 except ImportError:  # permite importar a logica sem interface (testes)
     tk = None
 
-VERSAO = '2026.11.29-e (periodo nas legendas)'   # aparece no titulo da janela: confira para saber o que esta rodando
+VERSAO = '2026.11.29-f (periodo sem falso positivo)'   # aparece no titulo da janela: confira para saber o que esta rodando
 EXTENSOES = {'.mkv', '.mp4', '.avi', '.srt', '.ass', '.sub', '.idx'}
 MINUSCULAS = {'a', 'an', 'and', 'as', 'at', 'but', 'by', 'de', 'do', 'da', 'das', 'dos', 'e',
               'for', 'in', 'of', 'on', 'or', 'the', 'to', 'with'}
@@ -816,6 +816,7 @@ class AbaLegendas(ttk.Frame if tk else object):
         por_ep = {(e['serie'].lower(), e['temporada'], e['episodio']): e for e in eps}
         hoje = datetime.now().strftime('%Y-%m-%d')
         sem_data = 0
+        campos_logados = False
         try:
             for n, (nome, grupo) in enumerate(series, 1):
                 if self.parar:
@@ -835,11 +836,21 @@ class AbaLegendas(ttk.Frame if tk else object):
                         est.update(piso=(ids[min(self.PRIMEIRA_VEZ, len(ids)) - 1] if ids else 0), tratadas=[])
                         self.fila.put(('estado', estado))
                     # data de cada legenda: a da API, ou (se a API nao informa) o dia em que o programa a viu pela 1a vez
-                    vistas = est.setdefault('vistas', {})
+                    if not campos_logados and itens:
+                        campos_logados = True
+                        self._log_erro('(diagnostico)', 'campos de uma legenda da API: ' + ', '.join(
+                            f'{k}={str(v)[:40]!r}' for k, v in itens[0].items()))
+                    if est.get('vistas_v') != 2:          # versao anterior marcava tudo como 'de hoje': recomeca
+                        est['vistas'], est['vistas_v'] = {}, 2
+                        primeira = True
+                    else:
+                        primeira = not est['vistas']
+                    vistas = est['vistas']
                     for i in itens:
                         d = legendas_serie.data_envio(i)
                         if not d:
-                            d = vistas.setdefault(str(legendas_serie._id(i)), hoje)
+                            # 1a vez que ve a serie: o que ja existe vale como 'anterior' (so as proximas contam como novas)
+                            d = vistas.setdefault(str(legendas_serie._id(i)), '0000-00-00' if primeira else hoje)
                             sem_data += 1
                             i['_data_vista'] = d
                     if len(vistas) > 600:
@@ -879,7 +890,7 @@ class AbaLegendas(ttk.Frame if tk else object):
             self.fila.put(('estado', estado))
             if sem_data:
                 self.fila.put(('msg', 'A API nao informa a data de envio: o periodo usa o dia em que o programa viu a legenda '
-                                      'pela 1a vez (na 1a busca tudo conta como de hoje).'))
+                                      'pela 1a vez. Esta busca registrou o que ja existe; so o que surgir depois aparece em Hoje/Ontem.'))
         finally:
             self.fila.put(('fim', 'busca'))
 
@@ -962,7 +973,7 @@ class AbaLegendas(ttk.Frame if tk else object):
                     L = m[1]
                     iid = self.tree.insert('', 'end', values=(
                         L['grupo'], L['serie'], f"S{L['temporada']:02d}E{L['episodio']:02d}",
-                        legendas_serie.data_envio(L['item']) or ('vista ' + L['item'].get('_data_vista', '')).strip(), L['item'].get('release_name') or '', L['sit']))
+                        legendas_serie.data_envio(L['item']) or (('vista ' + L['item']['_data_vista']) if L['item'].get('_data_vista', '0')[:1] != '0' else 'anterior'), L['item'].get('release_name') or '', L['sit']))
                     self.linhas[iid] = L
                 elif m[0] == 'sit':
                     _, iid, texto, tag = m
