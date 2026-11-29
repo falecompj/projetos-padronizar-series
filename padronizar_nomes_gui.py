@@ -35,7 +35,7 @@ try:
 except ImportError:  # permite importar a logica sem interface (testes)
     tk = None
 
-VERSAO = '2026.11.29-g (legendas por ultimo visto)'   # aparece no titulo da janela: confira para saber o que esta rodando
+VERSAO = '2026.11.29-h (_Organizador em Projetos)'   # aparece no titulo da janela: confira para saber o que esta rodando
 EXTENSOES = {'.mkv', '.mp4', '.avi', '.srt', '.ass', '.sub', '.idx'}
 MINUSCULAS = {'a', 'an', 'and', 'as', 'at', 'but', 'by', 'de', 'do', 'da', 'das', 'dos', 'e',
               'for', 'in', 'of', 'on', 'or', 'the', 'to', 'with'}
@@ -62,17 +62,63 @@ PASTA_FERRAMENTAS = '_Organizador'
 LEGENDAS = {'.srt', '.ass', '.sub', '.idx'}
 
 
+ORGANIZADOR_PADRAO = r'C:\Projetos\padronizar-series\_Organizador'
+
+
 def dir_cfg(pasta):
-    """Pasta onde ficam configuracoes, log e backups: <pasta>\\_Organizador (se existir) ou a propria pasta."""
-    d = os.path.join(pasta, PASTA_FERRAMENTAS)
-    return d if os.path.isdir(d) else pasta
+    """Pasta onde ficam configuracoes, logs e backups (_Organizador). Ordem:
+    1) variavel ORGANIZADOR_PASTA (ambiente ou .env);
+    2) a pasta _Organizador do projeto, em C:/Projetos/padronizar-series (se esse projeto existir);
+    3) a pasta _Organizador dentro da pasta das series (como era antes)."""
+    cand = os.environ.get('ORGANIZADOR_PASTA')
+    if not cand:
+        base = os.path.dirname(sys.executable if getattr(sys, 'frozen', False) else os.path.abspath(sys.argv[0]))
+        for d in (base, os.path.dirname(base)):
+            cand = cand or ler_env(os.path.join(d, '.env')).get('ORGANIZADOR_PASTA')
+    if cand:
+        return os.path.abspath(cand)
+    if os.path.isdir(os.path.dirname(ORGANIZADOR_PADRAO)):
+        return ORGANIZADOR_PADRAO
+    return os.path.join(pasta, PASTA_FERRAMENTAS)
+
+
+def migrar_organizador(pasta):
+    """Traz para a pasta atual do _Organizador o que ainda estiver em a pasta _Organizador antiga, dentro das series (move, sem
+    sobrescrever nada: se o destino ja tem o arquivo, o antigo fica la). Devolve quantos itens foram movidos."""
+    antigo, novo = os.path.join(pasta, PASTA_FERRAMENTAS), dir_cfg(pasta)
+    if os.path.normcase(os.path.abspath(antigo)) == os.path.normcase(os.path.abspath(novo)) or not os.path.isdir(antigo):
+        return 0
+    os.makedirs(novo, exist_ok=True)
+    n = 0
+    for nome in os.listdir(antigo):
+        o, d = os.path.join(antigo, nome), os.path.join(novo, nome)
+        try:
+            if os.path.isdir(o) and os.path.isdir(d):          # backups etc.: junta sem sobrescrever
+                for sub in os.listdir(o):
+                    if not os.path.exists(os.path.join(d, sub)):
+                        shutil.move(os.path.join(o, sub), os.path.join(d, sub))
+                        n += 1
+                try:
+                    os.rmdir(o)
+                except OSError:
+                    pass
+            elif not os.path.exists(d):
+                shutil.move(o, d)
+                n += 1
+        except OSError:
+            pass
+    try:
+        os.rmdir(antigo)                                         # so some se ficou vazia
+    except OSError:
+        pass
+    return n
 
 
 def organizar_pasta(pasta):
     """Tira da raiz os arquivos do programa que nao sao series: configuracoes e logs vao para
     _Organizador; backups (.bak) e o script antigo (.ps1) vao para _Organizador\\backups.
     Nada e apagado nem sobrescrito. Devolve a lista de arquivos movidos."""
-    destino_cfg = os.path.join(pasta, PASTA_FERRAMENTAS)
+    destino_cfg = dir_cfg(pasta)
     destino_bak = os.path.join(destino_cfg, 'backups')
     movidos = []
     for nome in sorted(os.listdir(pasta)):
@@ -100,8 +146,8 @@ def organizar_pasta(pasta):
 
 
 def garantir_config(pasta):
-    os.makedirs(os.path.join(pasta, PASTA_FERRAMENTAS), exist_ok=True)
     base = dir_cfg(pasta)
+    os.makedirs(base, exist_ok=True)
     for nome, cab in (('padronizar_excecoes.txt', CAB_EXC), ('padronizar_grupos.txt', CAB_GRUPOS),
                       ('padronizar_config.txt', CAB_CFG)):
         caminho = os.path.join(base, nome)
@@ -1215,7 +1261,12 @@ def pasta_das_series():
 
 
 def main():
-    App(pasta_das_series()).mainloop()
+    pasta = pasta_das_series()
+    try:
+        migrar_organizador(pasta)
+    except OSError:
+        pass
+    App(pasta).mainloop()
 
 
 if __name__ == '__main__':

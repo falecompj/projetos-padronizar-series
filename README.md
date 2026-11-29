@@ -9,7 +9,7 @@ Organiza as séries baixadas e controla o que já foi assistido, numa janela (Tk
 | `padronizar_nomes_gui.py` | Programa (duas abas: **Padronizar** e **Para assistir**) |
 | `icone.ico` | Ícone da janela e do `.exe` |
 
-O programa **não fica na pasta das séries**: ele trabalha em `C:\Séries` (ou na pasta definida em `SERIES_PASTA`). Configurações, log e backups ficam em `C:\Séries\_Organizador`, não aqui.
+O programa **não fica na pasta das séries**: ele trabalha em `C:\Séries` (ou na pasta definida em `SERIES_PASTA`). Configurações, log e backups ficam em `C:\Projetos\padronizar-series\_Organizador` (pasta fora do Git; mude com `ORGANIZADOR_PASTA` no `.env`). Na primeira abertura o programa move para lá o que ainda estiver em `C:\Séries\_Organizador`.
 
 ## Aba Padronizar
 
@@ -26,7 +26,7 @@ O programa **não fica na pasta das séries**: ele trabalha em `C:\Séries` (ou 
 - Ao marcar **Assistida**, o vídeo e a legenda do episódio são removidos e a lista é atualizada. A pasta da série some se ficar vazia; a pasta do grupo nunca é apagada.
 - **Enviar para a Lixeira** (ligado por padrão) e **Perguntar antes de apagar** (ligado por padrão). Sem a Lixeira a exclusão é definitiva. Se o vídeo for maior que o limite da Lixeira, o Windows apaga direto.
 - Episódio em download aparece como "Baixando" e não pode ser marcado.
-- Cada remoção fica em `C:\Séries\_Organizador\assistidas_log.csv`.
+- Cada remoção fica em `_Organizador\assistidas_log.csv`.
 
 ## Pasta das séries
 
@@ -69,8 +69,8 @@ Para cada serie dos grupos, procura no Legendas.net as legendas dos episodios **
 
 - Pasta: `padronizar-series`
 - Repositorio: falecompj/projetos-padronizar-series
-- Arquivos versionados: 38
-- Por tipo: .bak (26), .ps1 (4), .py (3), .ico (2), .gitignore (1), .md (1), .spec (1)
+- Arquivos versionados: 39
+- Por tipo: .bak (27), .ps1 (4), .py (3), .ico (2), .gitignore (1), .md (1), .spec (1)
 
 ### Executaveis (gerar_exes.ps1)
 
@@ -89,5 +89,5 @@ Para cada serie dos grupos, procura no Legendas.net as legendas dos episodios **
 
 ### Subpastas
 
-- `backups/` (30 arquivo(s))
+- `backups/` (31 arquivo(s))
 <!-- AUTO:FIM -->

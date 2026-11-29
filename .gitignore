@@ -25,3 +25,6 @@ dist32/
 !.env.example
 node_modules/
 ~$*
+
+# Configuracao e logs pessoais do programa
+_Organizador/
