@@ -58,19 +58,19 @@ Gera `dist\PadronizarSeries.exe` e, por padrão, move para `C:\Automações` (a 
 - Nada fica fixo no código: nomes de séries e grupos ficam nos arquivos de configuração.
 - Arquivos de vídeo e legenda não vão para o Git (o `.gitignore` ignora `.exe`, `.env`, `build` e `dist`).
 
-## Aba "Legendas" (legendas novas)
+## Aba "Legendas" (proximos episodios)
 
-Procura no Legendas.net, **sem digitar nada**, legendas novas das series que estao nos grupos (`padronizar_grupos.txt` e pastas Eu / Eu e Esposa). Clique em *Buscar legendas novas*; a lista mostra serie, episodio, data de envio (quando a API informa), a versao e a situacao (video sem legenda / video com legenda / sem o video ainda). Selecione e use *Baixar selecionadas* (grava a `.srt` ao lado do video; a antiga, se existir, vai para `_Organizador\backups_legendas`) ou *Ignorar selecionadas*.
+Para cada serie dos grupos, procura no Legendas.net as legendas dos episodios **seguintes ao ultimo visto**, sem digitar nome, temporada ou episodio. O "ultimo visto" vem de (vale o maior): `_Organizador\ultimos_vistos.txt` (botao *Informar ultimos vistos*, formato `Serie = S05E10`), do `assistidas_log.csv` (atualizado sozinho ao marcar **Assistida**) e, se nao houver nada, e estimado pelo primeiro episodio que ainda esta nas pastas.
 
-"Nova" = enviada depois do que voce ja baixou/ignorou (guardado em `_Organizador\legendas_estado.json`). Na primeira busca de cada serie valem as 10 legendas mais recentes. Requer `LEGENDAS_EMAIL` e `LEGENDAS_SENHA` no `.env` (o mesmo de `C:\Projetos\.env`). Usa so a biblioteca padrao (`legendas_serie.py`). Limite da API: busca 30/min (o programa espera ~2 s entre consultas).
+*Buscar legendas dos proximos episodios* lista cada legenda encontrada (serie, episodio, versao, situacao: video SEM legenda / sem o video ainda). Selecione e use *Baixar selecionadas*: grava a `.srt` ao lado do video (a antiga, se existir, vai para `_Organizador\backups_legendas`); sem o video, nada e baixado. Requer `LEGENDAS_EMAIL` e `LEGENDAS_SENHA` no `.env` (o mesmo de `C:\Projetos\.env`). Usa so a biblioteca padrao (`legendas_serie.py`). Limite da API: busca 30/min (o programa espera ~2 s entre consultas); erros ficam em `_Organizador\legendas_erros.log`.
 
 <!-- AUTO:INICIO (gerado por atualizar_git.ps1 - nao edite entre os marcadores) -->
 ## Estrutura do repositorio (gerada automaticamente)
 
 - Pasta: `padronizar-series`
 - Repositorio: falecompj/projetos-padronizar-series
-- Arquivos versionados: 37
-- Por tipo: .bak (25), .ps1 (4), .py (3), .ico (2), .gitignore (1), .md (1), .spec (1)
+- Arquivos versionados: 38
+- Por tipo: .bak (26), .ps1 (4), .py (3), .ico (2), .gitignore (1), .md (1), .spec (1)
 
 ### Executaveis (gerar_exes.ps1)
 
@@ -89,5 +89,5 @@ Procura no Legendas.net, **sem digitar nada**, legendas novas das series que est
 
 ### Subpastas
 
-- `backups/` (29 arquivo(s))
+- `backups/` (30 arquivo(s))
 <!-- AUTO:FIM -->

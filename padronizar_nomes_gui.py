@@ -22,7 +22,7 @@ import queue
 import threading
 import time
 import traceback
-from datetime import datetime, timedelta
+from datetime import datetime
 
 try:
     import legendas_serie
@@ -35,7 +35,7 @@ try:
 except ImportError:  # permite importar a logica sem interface (testes)
     tk = None
 
-VERSAO = '2026.11.29-f (periodo sem falso positivo)'   # aparece no titulo da janela: confira para saber o que esta rodando
+VERSAO = '2026.11.29-g (legendas por ultimo visto)'   # aparece no titulo da janela: confira para saber o que esta rodando
 EXTENSOES = {'.mkv', '.mp4', '.avi', '.srt', '.ass', '.sub', '.idx'}
 MINUSCULAS = {'a', 'an', 'and', 'as', 'at', 'but', 'by', 'de', 'do', 'da', 'das', 'dos', 'e',
               'for', 'in', 'of', 'on', 'or', 'the', 'to', 'with'}
@@ -405,6 +405,73 @@ def env_dicts(pasta):
     return saida
 
 
+ULT_VISTO = re.compile(r'[sS](\d{1,2})[eE](\d{1,3})')
+CAB_ULT = ['# Ultimo episodio JA ASSISTIDO de cada serie (a aba Legendas procura as legendas dos episodios seguintes).',
+           '# Formato:  Nome da Serie = S05E10   (o programa tambem atualiza isso sozinho ao marcar "Assistida").',
+           '# Linhas com # sao ignoradas. Series ainda sem informacao aparecem abaixo, comentadas.']
+
+
+def ler_ultimos_vistos(pasta, eps):
+    """{serie em minusculas: {nome, s, e, origem}}: o ultimo episodio visto de cada serie.
+    Fontes (vale o maior): ultimos_vistos.txt (informado), assistidas_log.csv (marcadas como Assistida) e,
+    se nada disso existir, a biblioteca (o episodio anterior ao primeiro que ainda esta nas pastas = estimado)."""
+    cfg = dir_cfg(pasta)
+    excecoes = ler_config(os.path.join(cfg, 'padronizar_excecoes.txt'))
+    res = {}
+
+    def por(nome, t, e, origem):
+        k = nome.lower()
+        atual = res.get(k)
+        if not atual or (t, e) > (atual['s'], atual['e']):
+            res[k] = {'nome': nome, 's': t, 'e': e, 'origem': origem}
+
+    for k, v in ler_config(os.path.join(cfg, 'ultimos_vistos.txt')).items():
+        m = ULT_VISTO.search(v)
+        if m and (int(m.group(1)), int(m.group(2))) != (0, 0):
+            por(formatar_serie(k, excecoes), int(m.group(1)), int(m.group(2)), 'informado')
+    try:
+        with open(os.path.join(cfg, 'assistidas_log.csv'), encoding='utf-8-sig', newline='') as f:
+            for r in csv.DictReader(f):
+                try:
+                    por(r['Serie'], int(r['Temporada']), int(r['Episodio']), 'assistido')
+                except (KeyError, ValueError, TypeError):
+                    pass
+    except OSError:
+        pass
+    primeiros = {}
+    for e in eps:
+        k = e['serie'].lower()
+        if k not in primeiros or (e['temporada'], e['episodio']) < primeiros[k][1:]:
+            primeiros[k] = (e['serie'], e['temporada'], e['episodio'])
+    for k, (nome, t, ep) in primeiros.items():
+        if k not in res and ep > 1:
+            res[k] = {'nome': nome, 's': t, 'e': ep - 1, 'origem': 'estimado'}
+    return res
+
+
+def garantir_ultimos_vistos(pasta, nomes):
+    """Cria/atualiza ultimos_vistos.txt: acrescenta, comentada, cada serie que ainda nao esta la."""
+    caminho = os.path.join(dir_cfg(pasta), 'ultimos_vistos.txt')
+    texto = ''
+    if os.path.exists(caminho):
+        with open(caminho, encoding='utf-8-sig') as f:
+            texto = f.read()
+    conhecidas = {m.group(1).lower() for m in
+                  (re.match(r'^\s*#?\s*([^#=][^=]*?)\s*=', l) for l in texto.splitlines()) if m}
+    novas = sorted({n for n in nomes if n.lower() not in conhecidas}, key=str.lower)
+    if texto and not novas:
+        return
+    if texto:
+        shutil.copy2(caminho, caminho + '.bak')
+    with open(caminho, 'a', encoding='utf-8') as f:
+        if not texto:
+            f.write('\n'.join(CAB_ULT) + '\n')
+        elif not texto.endswith('\n'):
+            f.write('\n')
+        for n in novas:
+            f.write(f'# {n} = S00E00   (tire o # e informe o ultimo episodio que voce JA viu)\n')
+
+
 def contar_por_grupo(eps):
     """{grupo: (episodios, series)} a partir da lista de listar_biblioteca."""
     ger = {}
@@ -673,25 +740,10 @@ class App(tk.Tk if tk else object):
 
 
 class AbaLegendas(ttk.Frame if tk else object):
-    """Aba 'Legendas': procura LEGENDAS NOVAS no Legendas.net das series que estao nos grupos
-    (Eu / Eu e Esposa), sem digitar nada. "Nova" = enviada depois da ultima vez que voce baixou/ignorou
-    (guardado em legendas_estado.json, na pasta _Organizador). Na primeira busca de cada serie valem as 10 mais recentes."""
-    PRIMEIRA_VEZ = 10
-    PERIODOS = ['Desde a ultima busca', 'Hoje', 'Desde ontem', 'Ultimos 3 dias', 'Ultimos 7 dias',
-                'Ultimos 30 dias', 'Desde a data (AAAA-MM-DD) ->']
-
-    def _corte(self):
-        """Data minima (AAAA-MM-DD) do periodo escolhido; None = 'desde a ultima busca'; False = data invalida."""
-        p, hoje = self.var_per.get(), datetime.now()
-        dias = {'Hoje': 0, 'Desde ontem': 1, 'Ultimos 3 dias': 2, 'Ultimos 7 dias': 6, 'Ultimos 30 dias': 29}
-        if p in dias:
-            return (hoje - timedelta(days=dias[p])).strftime('%Y-%m-%d')
-        if p == self.PERIODOS[-1]:
-            try:
-                return datetime.strptime(self.var_data.get().strip(), '%Y-%m-%d').strftime('%Y-%m-%d')
-            except ValueError:
-                return False
-        return None
+    """Aba 'Legendas': para cada serie dos grupos, procura no Legendas.net as legendas dos episodios
+    SEGUINTES ao ultimo visto (informado em ultimos_vistos.txt ou registrado ao marcar 'Assistida').
+    Nada para digitar: nome, temporada e episodio saem das pastas e do historico."""
+    MAX_CONSULTAS = 15          # consultas por serie (limite da API: 30/min)
 
     def __init__(self, master, app):
         super().__init__(master)
@@ -704,31 +756,22 @@ class AbaLegendas(ttk.Frame if tk else object):
 
         barra = ttk.Frame(self, padding=(10, 10, 10, 4))
         barra.pack(fill='x')
-        self.btn_buscar = ttk.Button(barra, text='Buscar legendas novas', command=self.buscar)
+        self.btn_buscar = ttk.Button(barra, text='Buscar legendas dos proximos episodios', command=self.buscar)
         self.btn_buscar.pack(side='left')
-        ttk.Label(barra, text='Periodo:').pack(side='left', padx=(14, 4))
-        self.var_per = tk.StringVar(value=self.PERIODOS[0])
-        cb = ttk.Combobox(barra, textvariable=self.var_per, values=self.PERIODOS, state='readonly', width=22)
-        cb.pack(side='left')
-        self.var_data = tk.StringVar(value=datetime.now().strftime('%Y-%m-%d'))
-        self.ent_data = ttk.Entry(barra, textvariable=self.var_data, width=11, state='disabled')
-        self.ent_data.pack(side='left', padx=4)
-        cb.bind('<<ComboboxSelected>>', lambda e: self.ent_data.configure(
-            state='normal' if self.var_per.get() == self.PERIODOS[-1] else 'disabled'))
         self.btn_baixar = ttk.Button(barra, text='Baixar selecionadas', command=self.baixar)
         self.btn_baixar.pack(side='left', padx=6)
-        self.btn_ign = ttk.Button(barra, text='Ignorar selecionadas', command=self.ignorar)
-        self.btn_ign.pack(side='left')
+        self.btn_ult = ttk.Button(barra, text='Informar ultimos vistos', command=self.informar_ultimos)
+        self.btn_ult.pack(side='left')
         self.btn_parar = ttk.Button(barra, text='Parar', command=lambda: setattr(self, 'parar', True), state='disabled')
         self.btn_parar.pack(side='left', padx=6)
-        ttk.Label(self, text='Procura, em todas as series dos grupos, legendas enviadas depois da ultima busca. '
+        ttk.Label(self, text='Para cada serie dos grupos procura o episodio seguinte ao ultimo visto (e os que vierem depois). '
                              'Credenciais: LEGENDAS_EMAIL e LEGENDAS_SENHA no .env.',
                   padding=(10, 0)).pack(fill='x')
 
         quadro = ttk.Frame(self, padding=(10, 6))
         quadro.pack(fill='both', expand=True)
-        cols = (('grupo', 'Grupo', 100), ('serie', 'Serie', 220), ('ep', 'Episodio', 80), ('env', 'Enviada', 85),
-                ('rel', 'Versao (release)', 240), ('sit', 'Situacao', 230))
+        cols = (('grupo', 'Grupo', 100), ('serie', 'Serie', 210), ('ep', 'Episodio', 80), ('env', 'Enviada', 85),
+                ('rel', 'Versao (release)', 240), ('sit', 'Situacao', 250))
         self.tree = ttk.Treeview(quadro, columns=[c[0] for c in cols], show='headings', selectmode='extended')
         for c, t, w in cols:
             self.tree.heading(c, text=t)
@@ -744,7 +787,7 @@ class AbaLegendas(ttk.Frame if tk else object):
     def atualizar(self):
         pass        # a busca e sob demanda (consulta a internet)
 
-    # ---- estado (o que ja foi visto)
+    # ---- estado (so guarda o codigo TMDB de cada serie, para nao procurar de novo)
     def _arq_estado(self):
         return os.path.join(dir_cfg(self.app.pasta), 'legendas_estado.json')
 
@@ -765,7 +808,7 @@ class AbaLegendas(ttk.Frame if tk else object):
 
     def _travar(self, ocupado):
         self.ativo = ocupado
-        for b in (self.btn_buscar, self.btn_baixar, self.btn_ign):
+        for b in (self.btn_buscar, self.btn_baixar, self.btn_ult):
             b.configure(state='disabled' if ocupado else 'normal')
         self.btn_parar.configure(state='normal' if ocupado else 'disabled')
 
@@ -780,6 +823,29 @@ class AbaLegendas(ttk.Frame if tk else object):
             return None
         return email, senha
 
+    def _series(self, eps):
+        """[(nome, grupo)] das series dos grupos (arquivo de grupos + o que esta nas pastas)."""
+        cfg = dir_cfg(self.app.pasta)
+        excecoes = ler_config(os.path.join(cfg, 'padronizar_excecoes.txt'))
+        grupos = ler_config(os.path.join(cfg, 'padronizar_grupos.txt'))
+        series = {}
+        for nome, g in grupos.items():
+            if nome_seguro(g):
+                series[nome.lower()] = (formatar_serie(nome, excecoes), nome_seguro(g))
+        for e in eps:
+            series[e['serie'].lower()] = (e['serie'], e['grupo'])
+        return sorted(series.values(), key=lambda x: x[0].lower())
+
+    def informar_ultimos(self):
+        try:
+            eps = listar_biblioteca(self.app.pasta)
+            garantir_config(self.app.pasta)
+            garantir_ultimos_vistos(self.app.pasta, [n for n, _ in self._series(eps)])
+        except OSError as e:
+            self.var_msg.set(f'Erro: {e}')
+            return
+        self.app.editar('ultimos_vistos.txt')
+
     # ---- buscar
     def buscar(self):
         if self.ativo:
@@ -789,95 +855,71 @@ class AbaLegendas(ttk.Frame if tk else object):
             return
         try:
             eps = listar_biblioteca(self.app.pasta)
-            cfg = dir_cfg(self.app.pasta)
-            grupos = ler_config(os.path.join(cfg, 'padronizar_grupos.txt'))
+            garantir_config(self.app.pasta)
+            series = self._series(eps)
+            garantir_ultimos_vistos(self.app.pasta, [n for n, _ in series])
+            ultimos = ler_ultimos_vistos(self.app.pasta, eps)
         except OSError as e:
             self.var_msg.set(f'Erro ao ler a pasta: {e}')
-            return
-        series = {}        # serie (minusculas) -> (nome, grupo)
-        for nome, g in grupos.items():
-            if nome_seguro(g):
-                series[nome.lower()] = (nome, nome_seguro(g))
-        for e in eps:
-            series.setdefault(e['serie'].lower(), (e['serie'], e['grupo']))
-        corte = self._corte()
-        if corte is False:
-            messagebox.showwarning('Legendas', 'Data invalida. Use AAAA-MM-DD, por exemplo 2026-11-29.')
             return
         self.tree.delete(*self.tree.get_children())
         self.linhas = {}
         self._travar(True)
         self.parar = False
-        threading.Thread(target=self.trabalho_busca, args=(cred, sorted(series.values()), eps, self._ler_estado(), corte), daemon=True).start()
+        threading.Thread(target=self.trabalho_busca, args=(cred, series, eps, self._ler_estado(), ultimos), daemon=True).start()
         self.after(150, self.drenar)
 
-    def trabalho_busca(self, cred, series, eps, estado, corte=None):
+    def trabalho_busca(self, cred, series, eps, estado, ultimos):
         cli = legendas_serie.Cliente(*cred)
         por_ep = {(e['serie'].lower(), e['temporada'], e['episodio']): e for e in eps}
-        hoje = datetime.now().strftime('%Y-%m-%d')
-        sem_data = 0
-        campos_logados = False
+        videos = ('.mkv', '.mp4', '.avi')
         try:
             for n, (nome, grupo) in enumerate(series, 1):
                 if self.parar:
                     break
-                self.fila.put(('msg', f'Procurando {n}/{len(series)}: {nome} (cada serie leva ~20 s; limite da API)'))
+                ult = ultimos.get(nome.lower())
+                if not ult:
+                    self.fila.put(('resumo', nome, grupo, 'informe o ultimo episodio visto (botao "Informar ultimos vistos")', 'erro'))
+                    continue
+                rotulo = f"ultimo visto S{ult['s']:02d}E{ult['e']:02d} ({ult['origem']})"
+                self.fila.put(('msg', f'Procurando {n}/{len(series)}: {nome} - {rotulo}'))
                 try:
-                    est = estado.get(nome.lower()) or {}
+                    est = estado.setdefault(nome.lower(), {})
                     tid = est.get('tmdb') or cli.achar_serie(nome)
                     if tid is None:
                         self.fila.put(('resumo', nome, grupo, 'serie nao encontrada no Legendas.net', 'erro'))
                         continue
                     est['tmdb'] = tid
-                    estado[nome.lower()] = est
-                    itens = cli.legendas_da_serie(tid)
-                    if 'piso' not in est:
-                        ids = sorted((legendas_serie._id(i) for i in itens), reverse=True)
-                        est.update(piso=(ids[min(self.PRIMEIRA_VEZ, len(ids)) - 1] if ids else 0), tratadas=[])
-                        self.fila.put(('estado', estado))
-                    # data de cada legenda: a da API, ou (se a API nao informa) o dia em que o programa a viu pela 1a vez
-                    if not campos_logados and itens:
-                        campos_logados = True
-                        self._log_erro('(diagnostico)', 'campos de uma legenda da API: ' + ', '.join(
-                            f'{k}={str(v)[:40]!r}' for k, v in itens[0].items()))
-                    if est.get('vistas_v') != 2:          # versao anterior marcava tudo como 'de hoje': recomeca
-                        est['vistas'], est['vistas_v'] = {}, 2
-                        primeira = True
-                    else:
-                        primeira = not est['vistas']
-                    vistas = est['vistas']
-                    for i in itens:
-                        d = legendas_serie.data_envio(i)
-                        if not d:
-                            # 1a vez que ve a serie: o que ja existe vale como 'anterior' (so as proximas contam como novas)
-                            d = vistas.setdefault(str(legendas_serie._id(i)), '0000-00-00' if primeira else hoje)
-                            sem_data += 1
-                            i['_data_vista'] = d
-                    if len(vistas) > 600:
-                        for k in sorted(vistas, key=int)[:len(vistas) - 600]:
-                            del vistas[k]
-                    if corte is None:
-                        novas = [i for i in itens if legendas_serie._id(i) >= est['piso'] and legendas_serie._id(i) not in est['tratadas']]
-                    else:
-                        novas = [i for i in itens if (legendas_serie.data_envio(i) or i.get('_data_vista', '')) >= corte]
-                    melhor = {}
-                    for i in novas:        # um por episodio (a mais recente); conta as opcoes
-                        k = (i['season'], i['episode'])
-                        melhor.setdefault(k, [i, 0])[1] += 1
+                    achou, consultas, voltas = 0, 0, 0
+                    temp, ep, saltou = ult['s'], ult['e'] + 1, False
+                    while consultas < self.MAX_CONSULTAS and voltas < 40 and not self.parar:
+                        voltas += 1
+                        ex = por_ep.get((nome.lower(), temp, ep))
+                        video = next((a for a in (ex['arquivos'] if ex else [])
+                                      if os.path.splitext(a)[1].lower() in videos), None)
+                        tem_srt = bool(ex) and any(os.path.splitext(a)[1].lower() in LEGENDAS for a in ex['arquivos'])
+                        if video and tem_srt:               # ja esta completo: segue para o proximo
+                            ep += 1
+                            continue
+                        itens = cli.legendas_do_episodio(tid, temp, ep)
+                        consultas += 1
+                        if itens:
+                            achou += 1
+                            sit = 'video SEM legenda' if video else 'sem o video ainda'
+                            if len(itens) > 1:
+                                sit += f' - {len(itens)} versoes'
+                            self.fila.put(('linha', dict(serie=nome, grupo=grupo, temporada=temp, episodio=ep,
+                                                         item=itens[0], video=video, sit=sit)))
+                            ep, saltou = ep + 1, False
+                        elif video:                         # tenho o video, a legenda ainda nao saiu: olha o seguinte
+                            ep += 1
+                        elif saltou:                        # ja tentou a temporada seguinte e nada: acabou
+                            break
+                        else:                               # fim da temporada? tenta o episodio 1 da proxima
+                            temp, ep, saltou = temp + 1, 1, True
                     self.fila.put(('resumo', nome, grupo,
-                                   f'{len(melhor)} episodio(s) com legenda nova' if melhor else 'nenhuma legenda no periodo',
-                                   'ok' if melhor else ''))
-                    for (t, ep), (it, qtd) in sorted(melhor.items()):
-                        e = por_ep.get((nome.lower(), t, ep))
-                        video = next((a for a in (e['arquivos'] if e else [])
-                                      if os.path.splitext(a)[1].lower() in ('.mkv', '.mp4', '.avi')), None)
-                        tem_srt = bool(e) and any(os.path.splitext(a)[1].lower() in LEGENDAS for a in e['arquivos'])
-                        sit = ('sem o video ainda' if not video else
-                               ('video com legenda (esta e mais nova)' if tem_srt else 'video SEM legenda'))
-                        if qtd > 1:
-                            sit += f' - {qtd} versoes'
-                        self.fila.put(('linha', dict(serie=nome, grupo=grupo, temporada=t, episodio=ep, item=it,
-                                                     video=video, tem_srt=tem_srt, sit=sit)))
+                                   f'{achou} legenda(s) encontrada(s) - {rotulo}' if achou
+                                   else f'nada novo depois do ultimo visto - {rotulo}', 'ok' if achou else ''))
                 except legendas_serie.LegendasErro as ex:
                     self._log_erro(nome, traceback.format_exc())
                     self.fila.put(('resumo', nome, grupo, f'erro: {ex}', 'erro'))
@@ -888,9 +930,6 @@ class AbaLegendas(ttk.Frame if tk else object):
                     self._log_erro(nome, traceback.format_exc())
                     self.fila.put(('resumo', nome, grupo, f'erro: {ex}', 'erro'))
             self.fila.put(('estado', estado))
-            if sem_data:
-                self.fila.put(('msg', 'A API nao informa a data de envio: o periodo usa o dia em que o programa viu a legenda '
-                                      'pela 1a vez. Esta busca registrou o que ja existe; so o que surgir depois aparece em Hoje/Ontem.'))
         finally:
             self.fila.put(('fim', 'busca'))
 
@@ -901,7 +940,7 @@ class AbaLegendas(ttk.Frame if tk else object):
         except OSError:
             pass
 
-    # ---- baixar / ignorar
+    # ---- baixar
     def baixar(self):
         if self.ativo:
             return
@@ -914,10 +953,10 @@ class AbaLegendas(ttk.Frame if tk else object):
             return
         self._travar(True)
         self.parar = False
-        threading.Thread(target=self.trabalho_baixar, args=(cred, sel, self._ler_estado()), daemon=True).start()
+        threading.Thread(target=self.trabalho_baixar, args=(cred, sel), daemon=True).start()
         self.after(150, self.drenar)
 
-    def trabalho_baixar(self, cred, sel, estado):
+    def trabalho_baixar(self, cred, sel):
         cli = legendas_serie.Cliente(*cred)
         try:
             for iid in sel:
@@ -934,25 +973,12 @@ class AbaLegendas(ttk.Frame if tk else object):
                         os.makedirs(bk, exist_ok=True)
                         shutil.copy2(destino, os.path.join(bk, datetime.now().strftime('%Y%m%d-%H%M%S_') + os.path.basename(destino)))
                     cli.baixar_srt(L['item'], destino)
-                    est = estado.setdefault(L['serie'].lower(), {'piso': 0, 'tratadas': []})
-                    est['tratadas'].append(legendas_serie._id(L['item']))
-                    self.fila.put(('estado', estado))
                     self.fila.put(('sit', iid, 'baixada: ' + os.path.basename(destino), 'ok'))
                 except Exception as ex:
+                    self._log_erro(L['serie'], traceback.format_exc())
                     self.fila.put(('sit', iid, f'erro: {ex}', 'erro'))
         finally:
             self.fila.put(('fim', 'baixar'))
-
-    def ignorar(self):
-        sel = [i for i in self.tree.selection() if i in self.linhas]
-        estado = self._ler_estado()
-        for iid in sel:
-            L = self.linhas.pop(iid)
-            est = estado.setdefault(L['serie'].lower(), {'piso': 0, 'tratadas': []})
-            est['tratadas'].append(legendas_serie._id(L['item']))
-            self.tree.delete(iid)
-        self._gravar_estado(estado)
-        self.var_msg.set(f'{len(sel)} ignorada(s): nao aparecem mais como novas.')
 
     # ---- fila -> tela
     def drenar(self):
@@ -973,7 +999,7 @@ class AbaLegendas(ttk.Frame if tk else object):
                     L = m[1]
                     iid = self.tree.insert('', 'end', values=(
                         L['grupo'], L['serie'], f"S{L['temporada']:02d}E{L['episodio']:02d}",
-                        legendas_serie.data_envio(L['item']) or (('vista ' + L['item']['_data_vista']) if L['item'].get('_data_vista', '0')[:1] != '0' else 'anterior'), L['item'].get('release_name') or '', L['sit']))
+                        legendas_serie.data_envio(L['item']), L['item'].get('release_name') or '', L['sit']))
                     self.linhas[iid] = L
                 elif m[0] == 'sit':
                     _, iid, texto, tag = m
@@ -988,12 +1014,8 @@ class AbaLegendas(ttk.Frame if tk else object):
         self._travar(False)
         if fim == 'busca':
             n = len(self.linhas)
-            if n:
-                self.var_msg.set(f'{n} legenda(s) encontrada(s) no periodo.')
-            elif self.var_msg.get().startswith('A API nao informa'):
-                pass
-            else:
-                self.var_msg.set('Nenhuma legenda no periodo escolhido.')
+            self.var_msg.set(f'{n} legenda(s) encontrada(s) para os proximos episodios.' if n
+                             else 'Nenhuma legenda nova depois dos ultimos episodios vistos.')
         else:
             self.var_msg.set('Download concluido. Verde = baixada; laranja = nao foi possivel.')
             self.app.biblioteca.atualizar()
