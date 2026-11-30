@@ -22,6 +22,7 @@ import queue
 import threading
 import time
 import traceback
+from urllib.parse import unquote, urlsplit
 from datetime import datetime
 
 try:
@@ -35,7 +36,7 @@ try:
 except ImportError:  # permite importar a logica sem interface (testes)
     tk = None
 
-VERSAO = '2026.11.29-h (_Organizador em Projetos)'   # aparece no titulo da janela: confira para saber o que esta rodando
+VERSAO = '2026.11.29-i (duplo clique e copiar nome)'   # aparece no titulo da janela: confira para saber o que esta rodando
 EXTENSOES = {'.mkv', '.mp4', '.avi', '.srt', '.ass', '.sub', '.idx'}
 MINUSCULAS = {'a', 'an', 'and', 'as', 'at', 'but', 'by', 'de', 'do', 'da', 'das', 'dos', 'e',
               'for', 'in', 'of', 'on', 'or', 'the', 'to', 'with'}
@@ -806,6 +807,8 @@ class AbaLegendas(ttk.Frame if tk else object):
         self.btn_buscar.pack(side='left')
         self.btn_baixar = ttk.Button(barra, text='Baixar selecionadas', command=self.baixar)
         self.btn_baixar.pack(side='left', padx=6)
+        self.btn_nome = ttk.Button(barra, text='Copiar nome da legenda', command=self.copiar_nome)
+        self.btn_nome.pack(side='left', padx=(0, 6))
         self.btn_ult = ttk.Button(barra, text='Informar ultimos vistos', command=self.informar_ultimos)
         self.btn_ult.pack(side='left')
         self.btn_parar = ttk.Button(barra, text='Parar', command=lambda: setattr(self, 'parar', True), state='disabled')
@@ -828,7 +831,42 @@ class AbaLegendas(ttk.Frame if tk else object):
         sb.pack(side='left', fill='y')
         self.tree.tag_configure('ok', foreground='#15803d')
         self.tree.tag_configure('erro', foreground='#b45309')
+        self.tree.bind('<Double-1>', self.duplo_clique)
         ttk.Label(self, textvariable=self.var_msg, anchor='w', padding=(10, 4)).pack(fill='x')
+
+    @staticmethod
+    def _nome_limpo(bruto):
+        """S.W.A.T.Exiles.S01E08.1080p.WEB.h264-ETHEL(.srt) -> S W A T Exiles S01E08 (sem pontos, so ate o episodio).
+        Igual ao botao 'Copiar nome da legenda' do projeto Legendas."""
+        nome = re.sub(r'\.(srt|zip|rar|7z)$', '', (bruto or '').strip(), flags=re.I)
+        nome = re.sub(r'\s+', ' ', nome.replace('.', ' ')).strip()
+        m = re.search(r'\bS\d{1,2}E\d{1,3}(?:E\d{1,3})*\b', nome, flags=re.I)
+        return nome[:m.end()] if m else nome
+
+    def copiar_nome(self):
+        sel = [i for i in self.tree.selection() if i in self.linhas]
+        if not sel:
+            self.var_msg.set('Nada para copiar: selecione uma legenda na lista.')
+            return
+        item = self.linhas[sel[0]]['item']
+        bruto = item.get('release_name') or unquote(urlsplit(item.get('path') or '').path.rsplit('/', 1)[-1])
+        nome = self._nome_limpo(bruto)
+        if not nome:
+            self.var_msg.set('A legenda selecionada nao tem nome para copiar.')
+            return
+        self.clipboard_clear()
+        self.clipboard_append(nome)
+        self.update()                       # mantem o conteudo na area de transferencia
+        self.var_msg.set(f'Nome copiado: {nome}')
+
+    def duplo_clique(self, evento):
+        """Duplo clique numa legenda da lista = baixa essa legenda."""
+        if self.tree.identify_region(evento.x, evento.y) != 'cell':
+            return
+        iid = self.tree.identify_row(evento.y)
+        if iid in self.linhas:
+            self.tree.selection_set(iid)
+            self.baixar([iid])
 
     def atualizar(self):
         pass        # a busca e sob demanda (consulta a internet)
@@ -854,7 +892,7 @@ class AbaLegendas(ttk.Frame if tk else object):
 
     def _travar(self, ocupado):
         self.ativo = ocupado
-        for b in (self.btn_buscar, self.btn_baixar, self.btn_ult):
+        for b in (self.btn_buscar, self.btn_baixar, self.btn_nome, self.btn_ult):
             b.configure(state='disabled' if ocupado else 'normal')
         self.btn_parar.configure(state='normal' if ocupado else 'disabled')
 
@@ -987,10 +1025,11 @@ class AbaLegendas(ttk.Frame if tk else object):
             pass
 
     # ---- baixar
-    def baixar(self):
+    def baixar(self, sel=None):
         if self.ativo:
             return
-        sel = [i for i in self.tree.selection() if i in self.linhas]
+        if sel is None:
+            sel = [i for i in self.tree.selection() if i in self.linhas]
         if not sel:
             self.var_msg.set('Selecione as legendas na lista (Ctrl/Shift para varias).')
             return
