@@ -36,7 +36,7 @@ try:
 except ImportError:  # permite importar a logica sem interface (testes)
     tk = None
 
-VERSAO = '2026.11.29-i (duplo clique e copiar nome)'   # aparece no titulo da janela: confira para saber o que esta rodando
+VERSAO = '2026.11.29-j (legenda sem video)'   # aparece no titulo da janela: confira para saber o que esta rodando
 EXTENSOES = {'.mkv', '.mp4', '.avi', '.srt', '.ass', '.sub', '.idx'}
 MINUSCULAS = {'a', 'an', 'and', 'as', 'at', 'but', 'by', 'de', 'do', 'da', 'das', 'dos', 'e',
               'for', 'in', 'of', 'on', 'or', 'the', 'to', 'with'}
@@ -421,9 +421,12 @@ def listar_biblioteca(pasta):
                 serie = formatar_serie(m.group(1), excecoes)
                 chave = (serie.lower(), int(m.group(2)), int(m.group(3)))
                 it = eps.setdefault(chave, {'serie': serie, 'grupo': g, 'temporada': int(m.group(2)),
-                                            'episodio': int(m.group(3)), 'arquivos': [], 'baixando': None})
+                                            'episodio': int(m.group(3)), 'arquivos': [], 'baixando': None,
+                                            'tem_video': False})
                 caminho = os.path.join(raiz, nome)
                 it['arquivos'].append(caminho)
+                if ext in ('.mkv', '.mp4', '.avi'):
+                    it['tem_video'] = True
                 if it['baixando'] is None:
                     it['baixando'] = baixando(caminho, janela)
     return sorted(eps.values(), key=lambda e: (e['serie'].lower(), e['temporada'], e['episodio']))
@@ -982,14 +985,14 @@ class AbaLegendas(ttk.Frame if tk else object):
                         video = next((a for a in (ex['arquivos'] if ex else [])
                                       if os.path.splitext(a)[1].lower() in videos), None)
                         tem_srt = bool(ex) and any(os.path.splitext(a)[1].lower() in LEGENDAS for a in ex['arquivos'])
-                        if video and tem_srt:               # ja esta completo: segue para o proximo
+                        if tem_srt:                         # legenda ja salva (com ou sem video): segue para o proximo
                             ep += 1
                             continue
                         itens = cli.legendas_do_episodio(tid, temp, ep)
                         consultas += 1
                         if itens:
                             achou += 1
-                            sit = 'video SEM legenda' if video else 'sem o video ainda'
+                            sit = 'video SEM legenda' if video else 'sem o video (baixa na pasta da serie)'
                             if len(itens) > 1:
                                 sit += f' - {len(itens)} versoes'
                             self.fila.put(('linha', dict(serie=nome, grupo=grupo, temporada=temp, episodio=ep,
@@ -1048,17 +1051,20 @@ class AbaLegendas(ttk.Frame if tk else object):
                 if self.parar:
                     break
                 L = self.linhas[iid]
-                if not L['video']:
-                    self.fila.put(('sit', iid, 'sem o video: nada baixado (aguarde o video)', 'erro'))
-                    continue
-                destino = os.path.splitext(L['video'])[0] + '.srt'
+                if L['video']:
+                    destino = os.path.splitext(L['video'])[0] + '.srt'
+                else:       # sem video: salva na pasta da serie com o nome padrao; o video, ao chegar, cai junto
+                    pasta_dest = os.path.join(self.app.pasta, nome_seguro(L['grupo']))
+                    if pasta_por_serie(self.app.pasta):
+                        pasta_dest = os.path.join(pasta_dest, nome_seguro(L['serie']))
+                    destino = os.path.join(pasta_dest, f"{L['serie']} S{L['temporada']:02d}E{L['episodio']:02d}.srt")
                 try:
                     if os.path.exists(destino):         # guarda a antiga antes de trocar
                         bk = os.path.join(dir_cfg(self.app.pasta), 'backups_legendas')
                         os.makedirs(bk, exist_ok=True)
                         shutil.copy2(destino, os.path.join(bk, datetime.now().strftime('%Y%m%d-%H%M%S_') + os.path.basename(destino)))
                     cli.baixar_srt(L['item'], destino)
-                    self.fila.put(('sit', iid, 'baixada: ' + os.path.basename(destino), 'ok'))
+                    self.fila.put(('sit', iid, 'baixada: ' + os.path.relpath(destino, self.app.pasta), 'ok'))
                 except Exception as ex:
                     self._log_erro(L['serie'], traceback.format_exc())
                     self.fila.put(('sit', iid, f'erro: {ex}', 'erro'))
@@ -1166,7 +1172,8 @@ class Biblioteca(ttk.Frame if tk else object):
 
     def atualizar(self):
         try:
-            self.eps = listar_biblioteca(self.app.pasta)
+            # legenda salva sem o video (esperando ele chegar) nao vira cartao em 'Para assistir'
+            self.eps = [e for e in listar_biblioteca(self.app.pasta) if e['tem_video']]
         except OSError as e:
             self.var_msg.set(f'Erro ao ler a pasta: {e}')
             return
