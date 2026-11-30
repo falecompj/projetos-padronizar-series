@@ -69,8 +69,8 @@ Para cada serie dos grupos, procura no Legendas.net as legendas dos episodios **
 
 - Pasta: `padronizar-series`
 - Repositorio: falecompj/projetos-padronizar-series
-- Arquivos versionados: 41
-- Por tipo: .bak (29), .ps1 (4), .py (3), .ico (2), .gitignore (1), .md (1), .spec (1)
+- Arquivos versionados: 42
+- Por tipo: .bak (30), .ps1 (4), .py (3), .ico (2), .gitignore (1), .md (1), .spec (1)
 
 ### Executaveis (gerar_exes.ps1)
 
@@ -89,5 +89,5 @@ Para cada serie dos grupos, procura no Legendas.net as legendas dos episodios **
 
 ### Subpastas
 
-- `backups/` (33 arquivo(s))
+- `backups/` (34 arquivo(s))
 <!-- AUTO:FIM -->

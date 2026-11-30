@@ -36,7 +36,7 @@ try:
 except ImportError:  # permite importar a logica sem interface (testes)
     tk = None
 
-VERSAO = '2026.11.29-j (legenda sem video)'   # aparece no titulo da janela: confira para saber o que esta rodando
+VERSAO = '2026.11.29-k (coluna Legendador)'   # aparece no titulo da janela: confira para saber o que esta rodando
 EXTENSOES = {'.mkv', '.mp4', '.avi', '.srt', '.ass', '.sub', '.idx'}
 MINUSCULAS = {'a', 'an', 'and', 'as', 'at', 'but', 'by', 'de', 'do', 'da', 'das', 'dos', 'e',
               'for', 'in', 'of', 'on', 'or', 'the', 'to', 'with'}
@@ -823,7 +823,7 @@ class AbaLegendas(ttk.Frame if tk else object):
         quadro = ttk.Frame(self, padding=(10, 6))
         quadro.pack(fill='both', expand=True)
         cols = (('grupo', 'Grupo', 100), ('serie', 'Serie', 210), ('ep', 'Episodio', 80), ('env', 'Enviada', 85),
-                ('rel', 'Versao (release)', 240), ('sit', 'Situacao', 250))
+                ('rel', 'Versao (release)', 230), ('uploader', 'Legendador', 120), ('sit', 'Situacao', 240))
         self.tree = ttk.Treeview(quadro, columns=[c[0] for c in cols], show='headings', selectmode='extended')
         for c, t, w in cols:
             self.tree.heading(c, text=t)
@@ -1085,12 +1085,13 @@ class AbaLegendas(ttk.Frame if tk else object):
                     self._gravar_estado(m[1])
                 elif m[0] == 'resumo':
                     _, nome, grupo, texto, tag = m
-                    self.tree.insert('', 'end', values=(grupo, nome, '', '', '', texto), tags=(tag,) if tag else ())
+                    self.tree.insert('', 'end', values=(grupo, nome, '', '', '', '', texto), tags=(tag,) if tag else ())
                 elif m[0] == 'linha':
                     L = m[1]
                     iid = self.tree.insert('', 'end', values=(
                         L['grupo'], L['serie'], f"S{L['temporada']:02d}E{L['episodio']:02d}",
-                        legendas_serie.data_envio(L['item']), L['item'].get('release_name') or '', L['sit']))
+                        legendas_serie.data_envio(L['item']), L['item'].get('release_name') or '',
+                        L['item'].get('uploader') or '', L['sit']))
                     self.linhas[iid] = L
                 elif m[0] == 'sit':
                     _, iid, texto, tag = m
