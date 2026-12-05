@@ -5,7 +5,7 @@ a = Analysis(
     ['padronizar_nomes_gui.py'],
     pathex=[],
     binaries=[],
-    datas=[('C:/Projetos/padronizar-series/icone.ico', '.'), ('C:/Projetos/.env', '.')],
+    datas=[('C:/Projetos/padronizar-series/icone.ico', '.')],
     hiddenimports=['padronizar_db', 'padronizar_telas', 'padronizar_extras', 'padronizar_painel', 'legendas_serie'],
     hookspath=[],
     hooksconfig={},

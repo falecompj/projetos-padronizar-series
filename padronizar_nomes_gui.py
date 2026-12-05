@@ -641,8 +641,6 @@ class App(tk.Tk if tk else object):
         self.btn_aplicar = ttk.Button(barra, text='Aplicar', command=self.aplicar_tudo)
         self.btn_aplicar.pack(side='left', padx=6)
         ttk.Button(barra, text='Desfazer ultimo lote', command=self.desfazer_tudo).pack(side='left')
-        ttk.Button(barra, text='Editar grupos', command=lambda: self.editar('padronizar_grupos.txt')).pack(side='left', padx=(18, 0))
-        ttk.Button(barra, text='Editar excecoes', command=lambda: self.editar('padronizar_excecoes.txt')).pack(side='left', padx=6)
 
         mon = ttk.Frame(aba, padding=(10, 2))
         mon.pack(fill='x')
@@ -863,7 +861,7 @@ class App(tk.Tk if tk else object):
             except OSError:
                 novas = []
             if novas:
-                msg += '  Adicionada(s) comentada(s) em Editar grupos: ' + ', '.join(novas) + '.'
+                msg += '  Adicionada(s) comentada(s) em Manutencao > Grupos: ' + ', '.join(novas) + '.'
         if movidos:
             msg += f'  Organizados em {PASTA_FERRAMENTAS}: {len(movidos)} arquivo(s) do programa.'
         if pdb.resumo_importacao:
