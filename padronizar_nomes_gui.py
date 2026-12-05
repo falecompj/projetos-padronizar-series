@@ -3,17 +3,15 @@
 
 Renomeia para "Nome da Serie SxxEyy.ext" e move para a pasta do grupo (Eu / Eu e Esposa).
 Aba "Para assistir": cartoes com serie, temporada e episodio; ao marcar "Assistida" o video e a legenda
-sao removidos (Lixeira) e a lista e atualizada (registro em assistidas_log.csv).
+sao removidos (Lixeira) e a lista e atualizada (registro na tabela assistidas do banco).
 Le a pasta a cada atualizacao, entao arquivos novos sao detectados sozinhos.
 
-Configuracao fora do codigo (na mesma pasta do script, ou na pasta escolhida):
-  padronizar_grupos.txt    -> Serie = Grupo
-  padronizar_excecoes.txt  -> chave em minusculas = Nome Correto (so se a regra automatica errar)
-O log (renomeacao_log.csv) tem o mesmo formato do script PowerShell, entao o desfazer funciona nos dois.
-Somente biblioteca padrao (tkinter).
+Tudo (grupos, excecoes, ultimos vistos, configuracao, log de renomeacao, assistidas e estado das legendas)
+fica no banco SQLite padronizar.db, na pasta _Organizador (padronizar_db.py). Os botoes "Editar grupos" e
+"Editar excecoes" abrem o conteudo como texto "Serie = Valor" e gravam de volta no banco (com backup do anterior).
+Na primeira execucao os arquivos antigos (.txt/.csv/.json) sao importados e movidos para _Organizador\\backups.
+Somente biblioteca padrao (tkinter, sqlite3).
 """
-import csv
-import json
 import os
 import re
 import shutil
@@ -30,13 +28,27 @@ try:
 except ImportError:
     legendas_serie = None
 
+import padronizar_db as pdb
+try:
+    import padronizar_extras as ext
+except ImportError:
+    ext = None
+try:
+    import padronizar_telas
+except ImportError:      # sem tkinter (testes da logica) ou modulo ausente
+    padronizar_telas = None
+try:
+    import padronizar_painel
+except ImportError:
+    padronizar_painel = None
+
 try:
     import tkinter as tk
     from tkinter import filedialog, messagebox, ttk
 except ImportError:  # permite importar a logica sem interface (testes)
     tk = None
 
-VERSAO = '2026.11.29-k (coluna Legendador)'   # aparece no titulo da janela: confira para saber o que esta rodando
+VERSAO = '2026.12.05-c (painel de series, calendario, Jellyfin, legendas automaticas)'   # aparece no titulo da janela: confira para saber o que esta rodando
 EXTENSOES = {'.mkv', '.mp4', '.avi', '.srt', '.ass', '.sub', '.idx'}
 MINUSCULAS = {'a', 'an', 'and', 'as', 'at', 'but', 'by', 'de', 'do', 'da', 'das', 'dos', 'e',
               'for', 'in', 'of', 'on', 'or', 'the', 'to', 'with'}
@@ -44,18 +56,6 @@ PADRAO = re.compile(r'^(.*?)[ ._-]+[sS](\d{1,2})[eE](\d{2,3})(?:[ ._\[(-].*)?$')
 
 PARCIAIS = ('.part', '.parts', '.!qb', '.crdownload', '.tmp', '.aria2', '.ut!', '.bc!')
 JANELA_PADRAO = 180   # segundos sem alteracao para considerar o arquivo pronto (configuravel)
-CAB_CFG = ['# segundos que o video precisa ficar sem alteracao para ser considerado pronto (nao baixando)',
-           'segundos_estavel = 180',
-           '# idem para legendas (.srt etc.), que sao pequenas e gravadas de uma vez',
-           'segundos_estavel_legenda = 10',
-           '# sim = <Grupo>\\<Serie>\\episodio (necessario para Jellyfin/Plex agruparem as series); nao = direto no grupo',
-           'pasta_por_serie = sim']
-
-CAB_EXC = ['# chave (minusculas, sem pontos) = Nome correto. Linhas com # sao comentarios.',
-           '# Use apenas para casos que a regra automatica nao acerta.',
-           '# exemplo de formato: nome da serie em minusculas = Nome Correto']
-CAB_GRUPOS = ['# Em qual grupo (pasta) cada serie fica. Formato:  Nome da Serie = Grupo',
-              '# Serie fora desta lista nao e movida (fica na raiz) e o programa avisa.']
 
 
 # ------------------------------------------------------------------ logica
@@ -76,6 +76,7 @@ def dir_cfg(pasta):
         base = os.path.dirname(sys.executable if getattr(sys, 'frozen', False) else os.path.abspath(sys.argv[0]))
         for d in (base, os.path.dirname(base)):
             cand = cand or ler_env(os.path.join(d, '.env')).get('ORGANIZADOR_PASTA')
+        cand = cand or env_embutido().get('ORGANIZADOR_PASTA')
     if cand:
         return os.path.abspath(cand)
     if os.path.isdir(os.path.dirname(ORGANIZADOR_PADRAO)):
@@ -146,26 +147,20 @@ def organizar_pasta(pasta):
     return movidos
 
 
+def banco(pasta):
+    """Caminho do banco (padronizar.db) na pasta _Organizador."""
+    return pdb.caminho_banco(dir_cfg(pasta))
+
+
 def garantir_config(pasta):
-    base = dir_cfg(pasta)
-    os.makedirs(base, exist_ok=True)
-    for nome, cab in (('padronizar_excecoes.txt', CAB_EXC), ('padronizar_grupos.txt', CAB_GRUPOS),
-                      ('padronizar_config.txt', CAB_CFG)):
-        caminho = os.path.join(base, nome)
-        if not os.path.exists(caminho):
-            with open(caminho, 'w', encoding='utf-8') as f:
-                f.write('\n'.join(cab) + '\n')
+    """Cria o banco/tabelas e, na primeira vez, importa os arquivos antigos. Devolve o resumo da importacao (ou None)."""
+    return pdb.iniciar(banco(pasta), dir_cfg(pasta))
 
 
-def ler_config(caminho):
-    cfg = {}
-    if os.path.exists(caminho):
-        with open(caminho, encoding='utf-8-sig') as f:
-            for linha in f:
-                m = re.match(r'^\s*([^#=][^=]*?)\s*=\s*(.+?)\s*$', linha)
-                if m:
-                    cfg[m.group(1).lower()] = m.group(2)
-    return cfg
+def ler_config(pasta, tabela):
+    """{chave em minusculas: valor} da tabela config/grupos/excecoes/ultimos_vistos do banco."""
+    garantir_config(pasta)
+    return pdb.ler_dict(banco(pasta), tabela)
 
 
 def formatar_serie(bruto, excecoes):
@@ -209,7 +204,7 @@ def em_uso(caminho):
 
 def ler_janela(pasta):
     """(segundos para video, segundos para legenda)"""
-    cfg = ler_config(os.path.join(dir_cfg(pasta), 'padronizar_config.txt'))
+    cfg = ler_config(pasta, 'config')
 
     def num(chave, padrao):
         try:
@@ -220,7 +215,7 @@ def ler_janela(pasta):
 
 
 def pasta_por_serie(pasta):
-    cfg = ler_config(os.path.join(dir_cfg(pasta), 'padronizar_config.txt'))
+    cfg = ler_config(pasta, 'config')
     return cfg.get('pasta_por_serie', 'sim').strip().lower() not in ('nao', 'n', '0', 'false', 'falso')
 
 
@@ -252,8 +247,8 @@ def escanear(pasta, vistos=None, forcar=False):
     `vistos` (dict nome -> tamanho da leitura anterior) ajuda a notar arquivos que ainda crescem."""
     janela = (0, 0) if forcar else ler_janela(pasta)   # forcar = atualizacao manual: nao espera a janela
     vistos = vistos if vistos is not None else {}
-    excecoes = ler_config(os.path.join(dir_cfg(pasta), 'padronizar_excecoes.txt'))
-    grupos = ler_config(os.path.join(dir_cfg(pasta), 'padronizar_grupos.txt'))
+    excecoes = ler_config(pasta, 'excecoes')
+    grupos = ler_config(pasta, 'grupos')
     itens, sem_grupo = [], set()
     por_serie = pasta_por_serie(pasta)
     # le a raiz e a raiz de cada grupo (assim episodios ja movidos tambem vao para a pasta da serie)
@@ -304,46 +299,42 @@ def escanear(pasta, vistos=None, forcar=False):
 
 
 def aplicar(pasta, itens, forcar=False):
-    """Renomeia/move os itens com status OK, gravando o log (backup dos nomes originais)."""
-    log = os.path.join(dir_cfg(pasta), 'renomeacao_log.csv')
-    novo_log = not os.path.exists(log)
+    """Renomeia/move os itens com status OK, gravando cada um na tabela renomeacoes (backup dos nomes originais)."""
+    garantir_config(pasta)
+    db = banco(pasta)
     feitos, erros = 0, []
     janela = (0, 0) if forcar else ler_janela(pasta)
-    with open(log, 'a', newline='', encoding='utf-8-sig' if novo_log else 'utf-8') as f:
-        w = csv.writer(f, quoting=csv.QUOTE_ALL)
-        if novo_log:
-            w.writerow(['Data', 'Original', 'Novo'])
-        for it in itens:
-            if it['status'] != 'OK':
-                continue
-            origem = os.path.join(pasta, it['original'])
-            destino = os.path.join(pasta, it['novo'])
-            if baixando(origem, janela):          # confere de novo na hora de mover
-                continue
-            try:
-                w.writerow([datetime.now().strftime('%Y-%m-%dT%H:%M:%S'), it['original'], it['novo']])
-                f.flush()
-                os.makedirs(os.path.dirname(destino), exist_ok=True)
-                if os.path.dirname(it['novo']) == os.path.dirname(it['original']) and it['original'] != it['novo']:   # so troca de maiuscula/minuscula na mesma pasta
-                    tmp = destino + '.tmp'
-                    os.rename(origem, tmp)
-                    os.rename(tmp, destino)
-                else:
-                    shutil.move(origem, destino)
-                feitos += 1
-            except OSError as e:
-                erros.append(f"{it['original']}: {e}")
+    for it in itens:
+        if it['status'] != 'OK':
+            continue
+        origem = os.path.join(pasta, it['original'])
+        destino = os.path.join(pasta, it['novo'])
+        if baixando(origem, janela):          # confere de novo na hora de mover
+            continue
+        rid = pdb.registrar_renomeacao(db, it['original'], it['novo'])   # grava ANTES de mover
+        try:
+            os.makedirs(os.path.dirname(destino), exist_ok=True)
+            if os.path.dirname(it['novo']) == os.path.dirname(it['original']) and it['original'] != it['novo']:   # so troca de maiuscula/minuscula na mesma pasta
+                tmp = destino + '.tmp'
+                os.rename(origem, tmp)
+                os.rename(tmp, destino)
+            else:
+                shutil.move(origem, destino)
+            feitos += 1
+        except OSError as e:
+            pdb.apagar_renomeacao(db, rid)    # nao moveu: nao fica no historico
+            erros.append(f"{it['original']}: {e}")
     return feitos, erros
 
 
 def desfazer(pasta):
-    log = os.path.join(dir_cfg(pasta), 'renomeacao_log.csv')
-    if not os.path.exists(log):
+    garantir_config(pasta)
+    db = banco(pasta)
+    linhas = pdb.renomeacoes_pendentes(db)    # da mais recente para a mais antiga
+    if not linhas:
         return 0, ['Nao ha log para desfazer.']
-    with open(log, newline='', encoding='utf-8-sig') as f:
-        linhas = list(csv.DictReader(f))
     feitos, erros = 0, []
-    for l in reversed(linhas):
+    for l in linhas:
         atual = os.path.join(pasta, l['Novo'])
         volta = os.path.join(pasta, l['Original'])
         if not os.path.exists(atual):
@@ -354,58 +345,32 @@ def desfazer(pasta):
         except OSError as e:
             erros.append(f"{l['Novo']}: {e}")
     if not erros:
-        os.rename(log, log.replace('.csv', f"_desfeito_{datetime.now():%Y%m%d_%H%M%S}.csv"))
+        pdb.marcar_desfeitas(db, [l['id'] for l in linhas])
     return feitos, erros
 
 
 def registrar_sem_grupo(pasta, series):
-    """Acrescenta ao padronizar_grupos.txt, comentada, cada serie que ainda nao esta la
-    (nem comentada). Devolve as que foram adicionadas. Faz backup (.bak) antes de alterar."""
-    caminho = os.path.join(dir_cfg(pasta), 'padronizar_grupos.txt')
-    with open(caminho, encoding='utf-8-sig') as f:
-        texto = f.read()
-    conhecidas = {m.group(1).lower() for m in
-                  (re.match(r'^\s*#?\s*([^#=][^=]*?)\s*=', l) for l in texto.splitlines()) if m}
-    novas = sorted(x for x in series if x.lower() not in conhecidas)
-    if not novas:
-        return []
-    shutil.copy2(caminho, caminho + '.bak')
-    with open(caminho, 'a', encoding='utf-8') as f:
-        if texto and not texto.endswith('\n'):
-            f.write('\n')
-        for x in novas:
-            f.write(f'# {x} = ???   (serie nova: tire o # e troque ??? pelo grupo)\n')
-    return novas
+    """Acrescenta ao banco (tabela grupos), como comentada (valor ???), cada serie que ainda nao esta la.
+    Devolve as que foram adicionadas."""
+    garantir_config(pasta)
+    return pdb.acrescentar_comentadas(banco(pasta), 'grupos', series)
 
 
 def ler_historico(pasta, limite=300):
-    """Ultimos renomeios/movimentos registrados no log (mais recentes primeiro)."""
-    log = os.path.join(dir_cfg(pasta), 'renomeacao_log.csv')
-    if not os.path.exists(log):
-        return []
+    """Ultimos renomeios/movimentos registrados (mais recentes primeiro): dicts Data/Original/Novo."""
     try:
-        with open(log, newline='', encoding='utf-8-sig') as f:
-            linhas = list(csv.DictReader(f))
-    except OSError:
+        garantir_config(pasta)
+        return pdb.renomeacoes_pendentes(banco(pasta), limite)
+    except Exception:
         return []
-    return list(reversed(linhas))[:limite]
-
-
-def salvar_com_backup(caminho, texto):
-    """Guarda copia do arquivo original (.bak) antes de gravar a alteracao."""
-    if os.path.exists(caminho):
-        shutil.copy2(caminho, caminho + '.bak')
-    with open(caminho, 'w', encoding='utf-8') as f:
-        f.write(texto)
 
 
 # ------------------------------------------------- biblioteca (para assistir)
 def listar_biblioteca(pasta):
     """Episodios que ja estao nas pastas dos grupos (Eu / Eu e Esposa...), um item por episodio.
     Cada item: serie, grupo, temporada, episodio, arquivos (video + legendas), baixando (motivo ou None)."""
-    cfg = dir_cfg(pasta)
-    excecoes = ler_config(os.path.join(cfg, 'padronizar_excecoes.txt'))
-    grupos = ler_config(os.path.join(cfg, 'padronizar_grupos.txt'))
+    excecoes = ler_config(pasta, 'excecoes')
+    grupos = ler_config(pasta, 'grupos')
     janela = ler_janela(pasta)
     eps = {}
     for g in sorted({nome_seguro(x) for x in grupos.values() if nome_seguro(x)}):
@@ -443,30 +408,35 @@ def episodios_sem_legenda(eps):
     return saida
 
 
+def env_embutido():
+    """.env embutido no .exe (gerar_exes.ps1 -SemEnv): fica na pasta temporaria do PyInstaller. Vazio fora do .exe.
+    Tem a MENOR prioridade: um .env ao lado do .exe ou em C:\\Projetos vale mais."""
+    base = getattr(sys, '_MEIPASS', None)
+    return ler_env(os.path.join(base, '.env')) if base else {}
+
+
 def env_dicts(pasta):
     """.env candidatos (pasta do programa, a de cima, a pasta das series) para ler as credenciais."""
     base = os.path.dirname(sys.executable if getattr(sys, 'frozen', False) else os.path.abspath(sys.argv[0]))
     vistos, saida = set(), []
-    for d in (base, os.path.dirname(base), pasta, os.path.dirname(pasta)):
+    projetos = os.path.dirname(os.path.dirname(dir_cfg(pasta)))     # C:\\Projetos (pai do projeto; la fica o .env geral)
+    for d in (base, os.path.dirname(base), pasta, os.path.dirname(pasta), projetos, os.path.dirname(ORGANIZADOR_PADRAO.rstrip('\\'))):
         d = os.path.normcase(os.path.abspath(d))
         if d not in vistos:
             vistos.add(d)
             saida.append(ler_env(os.path.join(d, '.env')))
+    saida.append(env_embutido())
     return saida
 
 
 ULT_VISTO = re.compile(r'[sS](\d{1,2})[eE](\d{1,3})')
-CAB_ULT = ['# Ultimo episodio JA ASSISTIDO de cada serie (a aba Legendas procura as legendas dos episodios seguintes).',
-           '# Formato:  Nome da Serie = S05E10   (o programa tambem atualiza isso sozinho ao marcar "Assistida").',
-           '# Linhas com # sao ignoradas. Series ainda sem informacao aparecem abaixo, comentadas.']
 
 
 def ler_ultimos_vistos(pasta, eps):
     """{serie em minusculas: {nome, s, e, origem}}: o ultimo episodio visto de cada serie.
-    Fontes (vale o maior): ultimos_vistos.txt (informado), assistidas_log.csv (marcadas como Assistida) e,
+    Fontes (vale o maior): tabela ultimos_vistos (informado), tabela assistidas (marcadas como Assistida) e,
     se nada disso existir, a biblioteca (o episodio anterior ao primeiro que ainda esta nas pastas = estimado)."""
-    cfg = dir_cfg(pasta)
-    excecoes = ler_config(os.path.join(cfg, 'padronizar_excecoes.txt'))
+    excecoes = ler_config(pasta, 'excecoes')
     res = {}
 
     def por(nome, t, e, origem):
@@ -475,18 +445,17 @@ def ler_ultimos_vistos(pasta, eps):
         if not atual or (t, e) > (atual['s'], atual['e']):
             res[k] = {'nome': nome, 's': t, 'e': e, 'origem': origem}
 
-    for k, v in ler_config(os.path.join(cfg, 'ultimos_vistos.txt')).items():
+    for k, v in ler_config(pasta, 'ultimos_vistos').items():
         m = ULT_VISTO.search(v)
         if m and (int(m.group(1)), int(m.group(2))) != (0, 0):
             por(formatar_serie(k, excecoes), int(m.group(1)), int(m.group(2)), 'informado')
     try:
-        with open(os.path.join(cfg, 'assistidas_log.csv'), encoding='utf-8-sig', newline='') as f:
-            for r in csv.DictReader(f):
-                try:
-                    por(r['Serie'], int(r['Temporada']), int(r['Episodio']), 'assistido')
-                except (KeyError, ValueError, TypeError):
-                    pass
-    except OSError:
+        for serie, temp, ep in pdb.assistidas(banco(pasta)):
+            try:
+                por(serie, int(temp), int(ep), 'assistido')
+            except (TypeError, ValueError):
+                pass
+    except Exception:
         pass
     primeiros = {}
     for e in eps:
@@ -500,26 +469,52 @@ def ler_ultimos_vistos(pasta, eps):
 
 
 def garantir_ultimos_vistos(pasta, nomes):
-    """Cria/atualiza ultimos_vistos.txt: acrescenta, comentada, cada serie que ainda nao esta la."""
-    caminho = os.path.join(dir_cfg(pasta), 'ultimos_vistos.txt')
-    texto = ''
-    if os.path.exists(caminho):
-        with open(caminho, encoding='utf-8-sig') as f:
-            texto = f.read()
-    conhecidas = {m.group(1).lower() for m in
-                  (re.match(r'^\s*#?\s*([^#=][^=]*?)\s*=', l) for l in texto.splitlines()) if m}
-    novas = sorted({n for n in nomes if n.lower() not in conhecidas}, key=str.lower)
-    if texto and not novas:
-        return
-    if texto:
-        shutil.copy2(caminho, caminho + '.bak')
-    with open(caminho, 'a', encoding='utf-8') as f:
-        if not texto:
-            f.write('\n'.join(CAB_ULT) + '\n')
-        elif not texto.endswith('\n'):
-            f.write('\n')
-        for n in novas:
-            f.write(f'# {n} = S00E00   (tire o # e informe o ultimo episodio que voce JA viu)\n')
+    """Acrescenta ao banco, como comentada (S00E00), cada serie que ainda nao esta em ultimos_vistos."""
+    garantir_config(pasta)
+    pdb.acrescentar_comentadas(banco(pasta), 'ultimos_vistos', nomes)
+
+
+def todas_series(pasta, eps):
+    """{nome em minusculas: (nome, grupo)} das series dos grupos (tabela grupos) mais as que estao nas pastas."""
+    excecoes = ler_config(pasta, 'excecoes')
+    grupos = ler_config(pasta, 'grupos')
+    series = {}
+    for nome, g in grupos.items():
+        if nome_seguro(g):
+            nome_fmt = formatar_serie(nome, excecoes)
+            series[nome_fmt.lower()] = (nome_fmt, nome_seguro(g))
+    for e in eps:
+        series[e['serie'].lower()] = (e['serie'], e['grupo'])
+    return series
+
+
+def ler_ignoradas(pasta):
+    """Series (minusculas) com status diferente de 'acompanhando' (pausada, abandonada, finalizada)."""
+    try:
+        garantir_config(pasta)
+        return {k for k, r in pdb.ler_series_info(banco(pasta)).items() if r['status'] != 'acompanhando'}
+    except Exception:
+        return set()
+
+
+def config_sim(pasta, chave, padrao='nao'):
+    v = ler_config(pasta, 'config').get(chave, padrao)
+    return v.strip().lower() in ('sim', 's', '1', 'true', 'verdadeiro')
+
+
+def config_num(pasta, chave, padrao):
+    try:
+        return max(0, int(ler_config(pasta, 'config').get(chave, padrao)))
+    except ValueError:
+        return padrao
+
+
+def registrar_erro(pasta, nome, texto):
+    try:
+        with open(os.path.join(dir_cfg(pasta), 'legendas_erros.log'), 'a', encoding='utf-8') as f:
+            f.write(f"{datetime.now():%Y-%m-%d %H:%M:%S} {nome}\n{texto}\n")
+    except OSError:
+        pass
 
 
 def contar_por_grupo(eps):
@@ -554,7 +549,7 @@ def enviar_para_lixeira(caminho):
 
 
 def remover_episodio(pasta, ep, lixeira=True):
-    """Remove o video e as legendas do episodio (Lixeira ou exclusao definitiva), grava assistidas_log.csv
+    """Remove o video e as legendas do episodio (Lixeira ou exclusao definitiva), grava na tabela assistidas
     e apaga a pasta da serie se ficar vazia. Devolve (removidos, erros)."""
     removidos, erros = [], []
     for caminho in ep['arquivos']:
@@ -568,17 +563,11 @@ def remover_episodio(pasta, ep, lixeira=True):
         except OSError as e:
             erros.append(f'{os.path.basename(caminho)}: {e}')
     if removidos:
-        log = os.path.join(dir_cfg(pasta), 'assistidas_log.csv')
-        novo_log = not os.path.exists(log)
         try:
-            with open(log, 'a', newline='', encoding='utf-8-sig' if novo_log else 'utf-8') as f:
-                w = csv.writer(f, quoting=csv.QUOTE_ALL)
-                if novo_log:
-                    w.writerow(['Data', 'Serie', 'Temporada', 'Episodio', 'Arquivo', 'Destino'])
-                for c in removidos:
-                    w.writerow([datetime.now().strftime('%Y-%m-%dT%H:%M:%S'), ep['serie'], ep['temporada'],
-                                ep['episodio'], os.path.relpath(c, pasta), 'Lixeira' if lixeira else 'Excluido'])
-        except OSError:
+            garantir_config(pasta)
+            pdb.registrar_assistidas(banco(pasta), ep['serie'], ep['temporada'], ep['episodio'],
+                                     [(os.path.relpath(c, pasta), 'Lixeira' if lixeira else 'Excluido') for c in removidos])
+        except Exception:
             pass
         for c in removidos:                        # pasta da serie vazia some (a do grupo fica)
             d = os.path.dirname(c)
@@ -590,6 +579,31 @@ def remover_episodio(pasta, ep, lixeira=True):
     return removidos, erros
 
 
+def remover_arquivos(pasta, caminhos, lixeira=True):
+    """Remove arquivos soltos (duplicados, ja vistos) sem registrar como assistidos. Devolve (removidos, erros).
+    A pasta da serie some se ficar vazia; a do grupo nunca."""
+    removidos, erros = [], []
+    grupos = {os.path.normcase(os.path.join(pasta, nome_seguro(g))) for g in ler_config(pasta, 'grupos').values() if nome_seguro(g)}
+    for caminho in caminhos:
+        try:
+            if lixeira:
+                if not enviar_para_lixeira(caminho):
+                    raise OSError('nao foi possivel enviar para a Lixeira')
+            else:
+                os.remove(caminho)
+            removidos.append(caminho)
+        except OSError as e:
+            erros.append(f'{os.path.basename(caminho)}: {e}')
+    for c in removidos:
+        d = os.path.dirname(c)
+        if os.path.normcase(os.path.dirname(d)) in grupos:
+            try:
+                os.rmdir(d)
+            except OSError:
+                pass
+    return removidos, erros
+
+
 # --------------------------------------------------------------------- GUI
 class App(tk.Tk if tk else object):
     def __init__(self, pasta):
@@ -598,6 +612,12 @@ class App(tk.Tk if tk else object):
         self.itens = []
         self.vistos = {}
         self.forcado = False
+        self.fila_app = queue.Queue()        # mensagens das tarefas em segundo plano (Jellyfin, legendas automaticas)
+        self._rescan_ultimo = 0.0
+        self._leg_auto_ultimo = 0.0
+        self._leg_auto_ocupado = False
+        self._jf_auto_ultimo = 0.0
+        self._alertas = 0
         self.title(f'Padronizar series  -  versao {VERSAO}')
         self.aplicar_icone()
         self.geometry('980x680')
@@ -664,18 +684,140 @@ class App(tk.Tk if tk else object):
         self.var_msg = tk.StringVar()
         ttk.Label(aba, textvariable=self.var_msg, anchor='w', padding=(10, 4)).pack(fill='x')
 
+        mod = sys.modules[__name__]
         self.biblioteca = Biblioteca(self.abas, self)
         self.abas.add(self.biblioteca, text='Para assistir')
+        self.aba_series = padronizar_painel.AbaSeries(self.abas, self, mod)
+        self.abas.add(self.aba_series, text='Series')
         self.aba_legendas = AbaLegendas(self.abas, self)
         self.abas.add(self.aba_legendas, text='Legendas')
+        self.aba_estat = padronizar_painel.AbaEstatisticas(self.abas, self, mod)
+        self.abas.add(self.aba_estat, text='Estatisticas')
+        self.aba_qualidade = padronizar_painel.AbaQualidade(self.abas, self, mod)
+        self.abas.add(self.aba_qualidade, text='Qualidade')
+        self.manutencao = padronizar_telas.Manutencao(self.abas, self, mod)
+        self.abas.add(self.manutencao, text='Manutencao')
         self.abas.bind('<<NotebookTabChanged>>', self.ao_trocar_aba)
         self.atualizar()
+        self.after(500, self._drenar_app)
+        self.after(3000, self._inicio_painel)
 
     def ao_trocar_aba(self, _evento=None):
-        if self.abas.select() == str(self.biblioteca):      # ao abrir a aba, le a pasta de novo
-            self.biblioteca.atualizar()
-        elif self.abas.select() == str(self.aba_legendas):
-            self.aba_legendas.atualizar()
+        atual = self.abas.select()           # ao abrir a aba, le a pasta/banco de novo
+        for aba, acao in ((self.biblioteca, self.biblioteca.atualizar), (self.aba_series, self.aba_series.recarregar),
+                          (self.aba_legendas, self.aba_legendas.atualizar), (self.aba_estat, self.aba_estat.recarregar),
+                          (self.aba_qualidade, self.aba_qualidade.recarregar), (self.manutencao, self.manutencao.recarregar)):
+            if atual == str(aba):
+                acao()
+                break
+
+    def _inicio_painel(self):
+        """Pouco depois de abrir: calcula os alertas (titulo da janela) e, se o calendario estiver velho, atualiza."""
+        try:
+            self.aba_series.recarregar()
+        except Exception:
+            pass
+
+    def definir_alertas(self, n):
+        self._alertas = n
+        self.title(f'Padronizar series  -  versao {VERSAO}' + (f'  -  {n} serie(s) com episodio novo' if n else ''))
+
+    # -- tarefas em segundo plano (Jellyfin, legendas automaticas)
+    def _drenar_app(self):
+        try:
+            while True:
+                m = self.fila_app.get_nowait()
+                if m[0] == 'msg':
+                    self.var_msg.set(m[1])
+                elif m[0] == 'leg_auto':
+                    self._leg_auto_ocupado = False
+                    _, baixadas, erro, resumo = m
+                    fontes = ', '.join(f'{k} {v}' for k, v in (resumo.get('fontes') or {}).items())
+                    if erro:
+                        texto = f'Legendas automaticas: erro - {erro}'
+                    elif baixadas:
+                        texto = (f'Legendas automaticas: {len(baixadas)} baixada(s) ({fontes}): ' +
+                                 ', '.join(os.path.basename(b) for b in baixadas[:5]))
+                    else:
+                        texto = 'Legendas automaticas: nenhuma legenda nova (as que ainda nao sairam ficam para a proxima rodada).'
+                    if resumo.get('avisos') and not erro:
+                        texto += '  Avisos: ' + '; '.join(resumo['avisos'][:3])
+                    self.var_msg.set(texto)
+                    self.aba_legendas.var_msg.set(texto)
+                    if baixadas:
+                        self.rescan_jellyfin()
+                        self.biblioteca.atualizar()
+        except queue.Empty:
+            pass
+        self.after(500, self._drenar_app)
+
+    def rescan_jellyfin(self):
+        """Pede ao Jellyfin para atualizar a biblioteca (segundo plano; no maximo uma vez a cada 20 s)."""
+        try:
+            if ext is None or not config_sim(self.pasta, 'jellyfin_atualizar', 'sim'):
+                return
+            cfg = ext.jellyfin_cfg(env_dicts(self.pasta))
+        except Exception:
+            return
+        if not cfg or time.time() - self._rescan_ultimo < 20:
+            return
+        self._rescan_ultimo = time.time()
+
+        def tarefa():
+            try:
+                ext.jellyfin_atualizar_biblioteca(cfg)
+                self.fila_app.put(('msg', 'Jellyfin avisado para atualizar a biblioteca.'))
+            except Exception as e:
+                self.fila_app.put(('msg', f'Jellyfin: nao foi possivel atualizar a biblioteca ({e}).'))
+        threading.Thread(target=tarefa, daemon=True).start()
+
+    def legenda_automatica(self, manual=False):
+        """Procura e baixa, em segundo plano, a legenda dos episodios que estao na pasta sem legenda."""
+        if ext is None or self._leg_auto_ocupado:
+            return
+        envs = env_dicts(self.pasta)
+        cred = legendas_serie.credenciais(envs) if legendas_serie else ('', '')
+        subdl = ext.subdl_cfg(envs)
+        if not (cred[0] and cred[1]) and not subdl:
+            self.fila_app.put(('msg', 'Legendas automaticas: defina LEGENDAS_EMAIL e LEGENDAS_SENHA (Legendas.net) ou SUBDL_API_KEY no .env.'))
+            return
+        garantir_config(self.pasta)
+        db = banco(self.pasta)
+        eps = listar_biblioteca(self.pasta)
+        retry = 0 if manual else config_num(self.pasta, 'legenda_auto_retry_horas', 6)
+        cands = ext.candidatos_legenda(eps, ler_ignoradas(self.pasta), pdb.ler_legenda_auto(db), retry)
+        if not cands:
+            self.fila_app.put(('leg_auto', [], None, {}))
+            return
+        self._leg_auto_ocupado = True
+        self.fila_app.put(('msg', f'Legendas automaticas: procurando {min(len(cands), 10)} de {len(cands)} episodio(s) sem legenda...'))
+        threading.Thread(target=self._trab_leg_auto, args=(db, cred, cands, pdb.ler_estado(db), subdl), daemon=True).start()
+
+    def _trab_leg_auto(self, db, cred, cands, estado, subdl):
+        resumo = {}
+        try:
+            cli = legendas_serie.Cliente(*cred) if (legendas_serie and cred[0] and cred[1]) else None
+            baixadas, novos = ext.baixar_legendas_auto(db, cli, cands, estado, subdl=subdl, resumo=resumo)
+            if novos:
+                pdb.gravar_estado(db, novos)
+            self.fila_app.put(('leg_auto', baixadas, None, resumo))
+        except Exception as e:
+            registrar_erro(self.pasta, 'legendas automaticas', traceback.format_exc())
+            self.fila_app.put(('leg_auto', [], str(e), resumo))
+
+    def rotinas_automaticas(self):
+        """Chamada a cada ciclo do monitor: legendas automaticas e baixa pelo Jellyfin, cada uma no seu intervalo."""
+        agora = time.time()
+        try:
+            if config_sim(self.pasta, 'legenda_automatica') and not self._leg_auto_ocupado and \
+                    agora - self._leg_auto_ultimo >= config_num(self.pasta, 'legenda_auto_minutos', 30) * 60:
+                self._leg_auto_ultimo = agora
+                self.legenda_automatica()
+            if config_sim(self.pasta, 'jellyfin_baixa_automatica') and agora - self._jf_auto_ultimo >= 600:
+                self._jf_auto_ultimo = agora
+                self.biblioteca.sync_jellyfin(auto=True)
+        except Exception:
+            registrar_erro(self.pasta, 'rotinas automaticas', traceback.format_exc())
 
     def aplicar_icone(self):
         # icone.ico na mesma pasta do script (se nao existir, segue com o icone padrao)
@@ -721,9 +863,13 @@ class App(tk.Tk if tk else object):
             except OSError:
                 novas = []
             if novas:
-                msg += '  Adicionada(s) comentada(s) em padronizar_grupos.txt: ' + ', '.join(novas) + '.'
+                msg += '  Adicionada(s) comentada(s) em Editar grupos: ' + ', '.join(novas) + '.'
         if movidos:
             msg += f'  Organizados em {PASTA_FERRAMENTAS}: {len(movidos)} arquivo(s) do programa.'
+        if pdb.resumo_importacao:
+            msg += '  Arquivos antigos importados para o banco padronizar.db: ' + \
+                   ', '.join(f'{k} {v}' for k, v in pdb.resumo_importacao.items()) + '.'
+            pdb.resumo_importacao = None
         if forcar:
             msg += '  (atualizacao manual: nao espera a janela de estabilidade; arquivos abertos por outro programa continuam protegidos)'
         self.var_msg.set(msg + f'  Atualizado as {datetime.now():%H:%M:%S}.')
@@ -742,6 +888,8 @@ class App(tk.Tk if tk else object):
     def aplicar_tudo(self, silencioso=False):
         feitos, erros = aplicar(self.pasta, self.itens, forcar=self.forcado)
         self.atualizar()
+        if feitos:
+            self.rescan_jellyfin()
         resumo = f'{feitos} arquivo(s) renomeado(s)/movido(s).'
         self.var_msg.set(resumo + '  ' + self.var_msg.get())
         if erros:
@@ -760,22 +908,23 @@ class App(tk.Tk if tk else object):
             messagebox.showinfo('Desfazer', f'{feitos} arquivo(s) restaurado(s).')
 
     def editar(self, arquivo):
-        caminho = os.path.join(dir_cfg(self.pasta), arquivo)
+        """Editor de texto para grupos / excecoes / ultimos vistos: le do banco e grava de volta no banco."""
+        tabela = pdb.ARQUIVO_PARA_TABELA.get(arquivo, arquivo)
         garantir_config(self.pasta)
-        with open(caminho, encoding='utf-8-sig') as f:
-            texto = f.read()
+        db = banco(self.pasta)
+        texto = pdb.texto(db, tabela)
         jan = tk.Toplevel(self)
-        jan.title(arquivo)
+        jan.title(f'{tabela} (banco de dados)')
         jan.geometry('560x420')
         caixa = tk.Text(jan, wrap='none', font=('Consolas', 10), undo=True)
         caixa.insert('1.0', texto)
         caixa.pack(fill='both', expand=True, padx=8, pady=8)
 
         def salvar():
-            salvar_com_backup(caminho, caixa.get('1.0', 'end-1c') + '\n')
+            pdb.salvar_texto(db, tabela, caixa.get('1.0', 'end-1c') + '\n')   # o anterior fica em backups_texto
             jan.destroy()
             self.atualizar()
-        ttk.Button(jan, text='Salvar (guarda .bak do anterior)', command=salvar).pack(pady=(0, 8))
+        ttk.Button(jan, text='Salvar (guarda backup do anterior no banco)', command=salvar).pack(pady=(0, 8))
 
     def ciclo_monitor(self):
         if getattr(self, '_job', None):          # evita dois ciclos ao ligar/desligar rapido
@@ -786,12 +935,13 @@ class App(tk.Tk if tk else object):
         self.atualizar()
         if self.var_auto.get() and any(i['status'] == 'OK' for i in self.itens):
             self.aplicar_tudo(silencioso=True)
+        self.rotinas_automaticas()
         self._job = self.after(max(5, self.var_seg.get()) * 1000, self.ciclo_monitor)
 
 
 class AbaLegendas(ttk.Frame if tk else object):
     """Aba 'Legendas': para cada serie dos grupos, procura no Legendas.net as legendas dos episodios
-    SEGUINTES ao ultimo visto (informado em ultimos_vistos.txt ou registrado ao marcar 'Assistida').
+    SEGUINTES ao ultimo visto (informado na aba Manutencao > Ultimos vistos ou registrado ao marcar 'Assistida').
     Nada para digitar: nome, temporada e episodio saem das pastas e do historico."""
     MAX_CONSULTAS = 15          # consultas por serie (limite da API: 30/min)
 
@@ -812,10 +962,15 @@ class AbaLegendas(ttk.Frame if tk else object):
         self.btn_baixar.pack(side='left', padx=6)
         self.btn_nome = ttk.Button(barra, text='Copiar nome da legenda', command=self.copiar_nome)
         self.btn_nome.pack(side='left', padx=(0, 6))
-        self.btn_ult = ttk.Button(barra, text='Informar ultimos vistos', command=self.informar_ultimos)
-        self.btn_ult.pack(side='left')
         self.btn_parar = ttk.Button(barra, text='Parar', command=lambda: setattr(self, 'parar', True), state='disabled')
         self.btn_parar.pack(side='left', padx=6)
+        barra2 = ttk.Frame(self, padding=(10, 0, 10, 4))
+        barra2.pack(fill='x')
+        self.var_auto = tk.BooleanVar(value=False)
+        ttk.Checkbutton(barra2, text='Baixar legendas automaticamente (com o monitor ligado, a cada ciclo configurado)',
+                        variable=self.var_auto, command=self.salvar_auto).pack(side='left')
+        ttk.Button(barra2, text='Baixar legendas faltando agora', command=lambda: self.app.legenda_automatica(manual=True)).pack(side='left', padx=10)
+        ttk.Button(barra2, text='Ajustar sincronia...', command=self.sincronia).pack(side='left')
         ttk.Label(self, text='Para cada serie dos grupos procura o episodio seguinte ao ultimo visto (e os que vierem depois). '
                              'Credenciais: LEGENDAS_EMAIL e LEGENDAS_SENHA no .env.',
                   padding=(10, 0)).pack(fill='x')
@@ -872,30 +1027,44 @@ class AbaLegendas(ttk.Frame if tk else object):
             self.baixar([iid])
 
     def atualizar(self):
-        pass        # a busca e sob demanda (consulta a internet)
+        """A busca e sob demanda (consulta a internet); aqui so confere a opcao de legendas automaticas."""
+        try:
+            self.var_auto.set(config_sim(self.app.pasta, 'legenda_automatica'))
+        except Exception:
+            pass
 
-    # ---- estado (so guarda o codigo TMDB de cada serie, para nao procurar de novo)
-    def _arq_estado(self):
-        return os.path.join(dir_cfg(self.app.pasta), 'legendas_estado.json')
+    def salvar_auto(self):
+        try:
+            garantir_config(self.app.pasta)
+            pdb.gravar_config(banco(self.app.pasta), 'legenda_automatica', 'sim' if self.var_auto.get() else 'nao')
+            self.var_msg.set('Legendas automaticas LIGADAS: a cada ciclo do monitor (aba Padronizar) o programa baixa as legendas dos episodios sem legenda.'
+                             if self.var_auto.get() else 'Legendas automaticas desligadas.')
+        except Exception as e:
+            self.var_msg.set(f'Nao salvou: {e}')
 
+    def sincronia(self):
+        if padronizar_painel is None:
+            self.var_msg.set('Modulo padronizar_painel.py nao encontrado ao lado do programa.')
+            return
+        padronizar_painel.dialogo_sincronia(self, self.app, sys.modules[__name__])
+
+    # ---- estado (so guarda o codigo TMDB de cada serie, para nao procurar de novo): tabela legendas_estado
     def _ler_estado(self):
         try:
-            with open(self._arq_estado(), encoding='utf-8') as f:
-                return json.load(f)
-        except (OSError, ValueError):
+            garantir_config(self.app.pasta)
+            return pdb.ler_estado(banco(self.app.pasta))
+        except Exception:
             return {}
 
     def _gravar_estado(self, est):
         try:
-            os.makedirs(dir_cfg(self.app.pasta), exist_ok=True)
-            with open(self._arq_estado(), 'w', encoding='utf-8') as f:
-                json.dump(est, f, ensure_ascii=False, indent=1)
-        except OSError:
+            pdb.gravar_estado(banco(self.app.pasta), est)
+        except Exception:
             pass
 
     def _travar(self, ocupado):
         self.ativo = ocupado
-        for b in (self.btn_buscar, self.btn_baixar, self.btn_nome, self.btn_ult):
+        for b in (self.btn_buscar, self.btn_baixar, self.btn_nome):
             b.configure(state='disabled' if ocupado else 'normal')
         self.btn_parar.configure(state='normal' if ocupado else 'disabled')
 
@@ -912,26 +1081,9 @@ class AbaLegendas(ttk.Frame if tk else object):
 
     def _series(self, eps):
         """[(nome, grupo)] das series dos grupos (arquivo de grupos + o que esta nas pastas)."""
-        cfg = dir_cfg(self.app.pasta)
-        excecoes = ler_config(os.path.join(cfg, 'padronizar_excecoes.txt'))
-        grupos = ler_config(os.path.join(cfg, 'padronizar_grupos.txt'))
-        series = {}
-        for nome, g in grupos.items():
-            if nome_seguro(g):
-                series[nome.lower()] = (formatar_serie(nome, excecoes), nome_seguro(g))
-        for e in eps:
-            series[e['serie'].lower()] = (e['serie'], e['grupo'])
+        ignoradas = ler_ignoradas(self.app.pasta)       # pausada / abandonada / finalizada ficam de fora
+        series = {k: v for k, v in todas_series(self.app.pasta, eps).items() if k not in ignoradas}
         return sorted(series.values(), key=lambda x: x[0].lower())
-
-    def informar_ultimos(self):
-        try:
-            eps = listar_biblioteca(self.app.pasta)
-            garantir_config(self.app.pasta)
-            garantir_ultimos_vistos(self.app.pasta, [n for n, _ in self._series(eps)])
-        except OSError as e:
-            self.var_msg.set(f'Erro: {e}')
-            return
-        self.app.editar('ultimos_vistos.txt')
 
     # ---- buscar
     def buscar(self):
@@ -958,6 +1110,7 @@ class AbaLegendas(ttk.Frame if tk else object):
 
     def trabalho_busca(self, cred, series, eps, estado, ultimos):
         cli = legendas_serie.Cliente(*cred)
+        subdl = ext.subdl_cfg(env_dicts(self.app.pasta)) if ext else None
         por_ep = {(e['serie'].lower(), e['temporada'], e['episodio']): e for e in eps}
         videos = ('.mkv', '.mp4', '.avi')
         try:
@@ -966,7 +1119,7 @@ class AbaLegendas(ttk.Frame if tk else object):
                     break
                 ult = ultimos.get(nome.lower())
                 if not ult:
-                    self.fila.put(('resumo', nome, grupo, 'informe o ultimo episodio visto (botao "Informar ultimos vistos")', 'erro'))
+                    self.fila.put(('resumo', nome, grupo, 'informe o ultimo episodio visto (aba Manutencao > Ultimos vistos)', 'erro'))
                     continue
                 rotulo = f"ultimo visto S{ult['s']:02d}E{ult['e']:02d} ({ult['origem']})"
                 self.fila.put(('msg', f'Procurando {n}/{len(series)}: {nome} - {rotulo}'))
@@ -990,9 +1143,13 @@ class AbaLegendas(ttk.Frame if tk else object):
                             continue
                         itens = cli.legendas_do_episodio(tid, temp, ep)
                         consultas += 1
+                        if not itens and subdl:             # segunda fonte: SubDL
+                            itens = self._itens_subdl(subdl, nome, tid, temp, ep)
                         if itens:
                             achou += 1
                             sit = 'video SEM legenda' if video else 'sem o video (baixa na pasta da serie)'
+                            if itens[0].get('_subdl'):
+                                sit += ' [SubDL]'
                             if len(itens) > 1:
                                 sit += f' - {len(itens)} versoes'
                             self.fila.put(('linha', dict(serie=nome, grupo=grupo, temporada=temp, episodio=ep,
@@ -1019,6 +1176,16 @@ class AbaLegendas(ttk.Frame if tk else object):
             self.fila.put(('estado', estado))
         finally:
             self.fila.put(('fim', 'busca'))
+
+    @staticmethod
+    def _itens_subdl(subdl, nome, tid, temp, ep):
+        """Legendas do SubDL no mesmo formato dos itens do Legendas.net (marcadas com _subdl)."""
+        try:
+            achados = ext.subdl_procurar(subdl, nome, tid, temp, ep)
+        except ext.ErroExterno:
+            return []
+        return [{'release_name': a.get('release_name') or a.get('name') or '', 'uploader': 'SubDL', 'path': a['url'],
+                 'url': a['url'], '_subdl': subdl} for a in achados]
 
     def _log_erro(self, nome, texto):
         try:
@@ -1063,7 +1230,10 @@ class AbaLegendas(ttk.Frame if tk else object):
                         bk = os.path.join(dir_cfg(self.app.pasta), 'backups_legendas')
                         os.makedirs(bk, exist_ok=True)
                         shutil.copy2(destino, os.path.join(bk, datetime.now().strftime('%Y%m%d-%H%M%S_') + os.path.basename(destino)))
-                    cli.baixar_srt(L['item'], destino)
+                    if L['item'].get('_subdl'):
+                        ext.subdl_baixar(L['item']['_subdl'], L['item'], destino, (L['temporada'], L['episodio']))
+                    else:
+                        cli.baixar_srt(L['item'], destino)
                     self.fila.put(('sit', iid, 'baixada: ' + os.path.relpath(destino, self.app.pasta), 'ok'))
                 except Exception as ex:
                     self._log_erro(L['serie'], traceback.format_exc())
@@ -1111,6 +1281,7 @@ class AbaLegendas(ttk.Frame if tk else object):
         else:
             self.var_msg.set('Download concluido. Verde = baixada; laranja = nao foi possivel.')
             self.app.biblioteca.atualizar()
+            self.app.rescan_jellyfin()
 
 
 class Biblioteca(ttk.Frame if tk else object):
@@ -1137,6 +1308,10 @@ class Biblioteca(ttk.Frame if tk else object):
         ttk.Button(topo, text='Atualizar', command=self.atualizar).pack(side='left')
         ttk.Checkbutton(topo, text='Enviar para a Lixeira', variable=self.var_lixeira).pack(side='left', padx=(18, 0))
         ttk.Checkbutton(topo, text='Perguntar antes de apagar', variable=self.var_confirma).pack(side='left', padx=10)
+        ttk.Button(topo, text='Sincronizar com o Jellyfin', command=self.sync_jellyfin).pack(side='left', padx=(10, 0))
+        self.proximos = {}
+        self._jf_ocupado = False
+        self._jf_fila = queue.Queue()
 
         ttk.Label(self, textvariable=self.var_cont, font=('Segoe UI', 10, 'bold'), padding=(10, 0, 10, 2)).pack(fill='x')
 
@@ -1175,6 +1350,7 @@ class Biblioteca(ttk.Frame if tk else object):
         try:
             # legenda salva sem o video (esperando ele chegar) nao vira cartao em 'Para assistir'
             self.eps = [e for e in listar_biblioteca(self.app.pasta) if e['tem_video']]
+            self.proximos = ext.proximos_por_serie(self.eps, ler_ultimos_vistos(self.app.pasta, self.eps)) if ext else {}
         except OSError as e:
             self.var_msg.set(f'Erro ao ler a pasta: {e}')
             return
@@ -1235,10 +1411,13 @@ class Biblioteca(ttk.Frame if tk else object):
         return '   |   '.join(partes + [f'Total: {len(self.eps)}']) if partes else 'Nenhum episodio nos grupos.'
 
     def cartao(self, ep):
-        c = ttk.Frame(self.area, relief='solid', borderwidth=1, padding=10)
+        eh_proximo = self.proximos.get(ep['serie'].lower()) == (ep['temporada'], ep['episodio'])
+        c = ttk.Frame(self.area, relief='solid', borderwidth=3 if eh_proximo else 1, padding=10)
         ttk.Label(c, text=ep['serie'], font=('Segoe UI', 11, 'bold'), wraplength=self.LARGURA - 20,
                   justify='left').pack(anchor='w')
-        ttk.Label(c, text=f"Temporada {ep['temporada']}  ·  Episodio {ep['episodio']}").pack(anchor='w', pady=(4, 8))
+        ttk.Label(c, text=f"Temporada {ep['temporada']}  ·  Episodio {ep['episodio']}").pack(anchor='w', pady=(4, 8 if not eh_proximo else 2))
+        if eh_proximo:
+            ttk.Label(c, text='>> PROXIMO A ASSISTIR', foreground='#1d4ed8', font=('Segoe UI', 9, 'bold')).pack(anchor='w', pady=(0, 6))
         var = tk.BooleanVar(value=False)
         txt = 'Assistida' if not ep['baixando'] else f"Baixando ({ep['baixando']})"
         cb = ttk.Checkbutton(c, text=txt, variable=var, command=lambda: self.marcar(ep, var))
@@ -1267,6 +1446,71 @@ class Biblioteca(ttk.Frame if tk else object):
         self.var_msg.set(resumo + '  ' + self.var_msg.get())
         if erros:
             messagebox.showwarning('Alguns arquivos nao foram removidos', '\n'.join(erros))
+
+
+    # ---- Jellyfin: o que ele ja marcou como visto vira "Assistida" aqui
+    def sync_jellyfin(self, auto=False):
+        if ext is None:
+            return
+        cfg = ext.jellyfin_cfg(env_dicts(self.app.pasta))
+        if not cfg:
+            if not auto:
+                self.var_msg.set('Defina JELLYFIN_URL, JELLYFIN_API_KEY e JELLYFIN_USUARIO no .env para sincronizar.')
+            return
+        if self._jf_ocupado:
+            return
+        self._jf_ocupado = True
+        if not auto:
+            self.var_msg.set('Consultando o Jellyfin...')
+        threading.Thread(target=self._trabalho_jf, args=(cfg,), daemon=True).start()
+        self.after(300, lambda: self._esperar_jf(auto))
+
+    def _trabalho_jf(self, cfg):
+        try:
+            self._jf_fila.put(('ok', ext.jellyfin_vistos(cfg)))
+        except Exception as e:
+            self._jf_fila.put(('erro', str(e)))
+
+    def _esperar_jf(self, auto):
+        try:
+            tipo, dado = self._jf_fila.get_nowait()
+        except queue.Empty:
+            self.after(300, lambda: self._esperar_jf(auto))
+            return
+        self._jf_ocupado = False
+        if tipo == 'erro':
+            if not auto:
+                self.var_msg.set(f'Jellyfin: {dado}')
+            return
+        try:
+            eps = [e for e in listar_biblioteca(self.app.pasta) if e['tem_video']]
+        except OSError as e:
+            self.var_msg.set(f'Erro ao ler a pasta: {e}')
+            return
+        lista = ext.vistos_no_jellyfin(eps, dado)
+        if not lista:
+            if not auto:
+                self.var_msg.set('Jellyfin: nenhum episodio da pasta foi marcado como visto la.')
+            return
+        lixeira = True if auto else self.var_lixeira.get()
+        if not auto:
+            nomes = '\n'.join(f"  - {e['serie']} T{e['temporada']:02d}E{e['episodio']:02d}" for e in lista[:20])
+            mais = f'\n  ... e mais {len(lista) - 20}' if len(lista) > 20 else ''
+            if not messagebox.askyesno('Sincronizar com o Jellyfin',
+                                       f'O Jellyfin marcou {len(lista)} episodio(s) como visto(s):\n{nomes}{mais}\n\n'
+                                       f"Marcar como assistidos (video e legenda {'vao para a Lixeira' if lixeira else 'serao EXCLUIDOS DEFINITIVAMENTE'})?"):
+                self.var_msg.set('Sincronizacao cancelada.')
+                return
+        feitos, erros = 0, []
+        for ep in lista:
+            rem, er = remover_episodio(self.app.pasta, ep, lixeira)
+            feitos += 1 if rem else 0
+            erros += er
+        self.atualizar()
+        self.var_msg.set(f'Jellyfin: {feitos} episodio(s) marcado(s) como assistido(s).  ' + self.var_msg.get())
+        if erros and not auto:
+            messagebox.showwarning('Alguns arquivos nao foram removidos', '\n'.join(erros))
+        self.app.rescan_jellyfin()
 
 
 PASTA_PADRAO_EXE = r'C:\Séries'
@@ -1300,6 +1544,7 @@ def pasta_das_series():
     for pasta_env in (base, os.path.dirname(base)):
         if not cand:
             cand = ler_env(os.path.join(pasta_env, '.env')).get('SERIES_PASTA')
+    cand = cand or env_embutido().get('SERIES_PASTA')
     if cand and os.path.isdir(cand):
         return os.path.abspath(cand)
     if os.path.isdir(os.path.join(base, PASTA_FERRAMENTAS)):

@@ -6,18 +6,98 @@ Organiza as séries baixadas e controla o que já foi assistido, numa janela (Tk
 
 | Arquivo | Para quê |
 |---|---|
-| `padronizar_nomes_gui.py` | Programa (duas abas: **Padronizar** e **Para assistir**) |
+| `padronizar_nomes_gui.py` | Programa (abas **Padronizar**, **Para assistir**, **Séries**, **Legendas**, **Estatísticas**, **Qualidade** e **Manutenção**) |
+| `padronizar_painel.py` | Telas das abas Séries, Estatísticas e Qualidade e o ajuste de sincronia de legenda |
+| `padronizar_extras.py` | Lógica sem tela: TMDB (calendário), Jellyfin, ajuste de `.srt`, painel por série, duplicados, estatísticas, legendas automáticas |
+| `padronizar_telas.py` | Aba Manutenção (telas de cadastro e consulta) |
+| `padronizar_db.py` | Banco de dados SQLite (grupos, exceções, histórico, assistidas, estado das legendas) |
+| `legendas_serie.py` | Cliente do Legendas.net (aba Legendas) |
 | `icone.ico` | Ícone da janela e do `.exe` |
 
-O programa **não fica na pasta das séries**: ele trabalha em `C:\Séries` (ou na pasta definida em `SERIES_PASTA`). Configurações, log e backups ficam em `C:\Projetos\padronizar-series\_Organizador` (pasta fora do Git; mude com `ORGANIZADOR_PASTA` no `.env`). Na primeira abertura o programa move para lá o que ainda estiver em `C:\Séries\_Organizador`.
+O programa **não fica na pasta das séries**: ele trabalha em `C:\Séries` (ou na pasta definida em `SERIES_PASTA`). Os dados ficam no banco `padronizar.db`, em `C:\Projetos\padronizar-series\_Organizador` (pasta fora do Git; mude com `ORGANIZADOR_PASTA` no `.env`). Na primeira abertura o programa move para lá o que ainda estiver em `C:\Séries\_Organizador`.
+
+## Banco de dados (SQLite)
+
+Tudo fica em um arquivo, `_Organizador\padronizar.db` (módulo `sqlite3` do Python, sem instalar nada). Para consultar por fora, use o *DB Browser for SQLite*.
+
+| Tabela | Substitui | Conteúdo |
+|---|---|---|
+| `config` | `padronizar_config.txt` | segundos para considerar o arquivo pronto, pasta por série |
+| `grupos` | `padronizar_grupos.txt` | série → grupo (`ativo = 0` = comentada, valor `???` = série nova sem grupo) |
+| `excecoes` | `padronizar_excecoes.txt` | nome automático → nome correto |
+| `ultimos_vistos` | `ultimos_vistos.txt` | último episódio visto de cada série (`S05E10`) |
+| `renomeacoes` | `renomeacao_log.csv` | histórico de renomeações; `desfeito_em` preenchido = já desfeita |
+| `assistidas` | `assistidas_log.csv` | episódios marcados como Assistida |
+| `legendas_estado` | `legendas_estado.json` | código TMDB de cada série |
+| `backups_texto` | `.bak` | cópia do texto anterior a cada edição de grupos/exceções/últimos vistos |
+| `series_info` | novo | status (acompanhando, pausada, abandonada, finalizada), nota e observação de cada série |
+| `calendario` | novo | último episódio exibido e próximo lançamento de cada série (TMDB) |
+| `legenda_auto` | novo | tentativas da busca automática de legendas por episódio |
+
+- **Primeira abertura:** os arquivos antigos são importados e movidos para `_Organizador\backups\pre_banco_<data>`; a janela mostra quantas linhas entraram.
+- **Editar grupos / exceções / Informar últimos vistos** continuam abrindo um texto `Série = Valor`, mas agora gravam no banco (o texto anterior vai para `backups_texto`).
+- **Backup do banco:** copie `padronizar.db` (um arquivo só).
+- `legendas_erros.log` continua sendo arquivo de texto.
+- O desfazer agora é só do programa Python; o script PowerShell antigo (`renomeacao_log.csv`) não é mais lido.
+
+## Aba Manutenção
+
+Telas para cuidar dos dados sem editar texto (cada alteração guarda o estado anterior em **Backups**):
+
+| Sub-aba | Para quê |
+|---|---|
+| Séries e grupos | lista todas as séries com o grupo; série nova aparece como **Pendente** (laranja). Escolha o grupo, **Salvar**; **Novo** / **Excluir** |
+| Padrão de nome | exceções (nome automático → nome correto) e um **testador**: cole um nome de arquivo e veja o nome final e a pasta de destino |
+| Últimos vistos | último episódio visto de cada série (temporada e episódio); **Adicionar séries dos grupos** |
+| Assistidos | histórico de tudo que foi marcado como Assistida, com busca, resumo por série e **Remover do histórico** (corrige o "último visto") |
+| Configuração | segundos para considerar o arquivo pronto, pasta por série; informações do banco, **Fazer cópia do banco** (em `_Organizador\backups`) e **Compactar banco** |
+| Automações | legendas automáticas (intervalo, nova tentativa), avisar o Jellyfin, baixa automática pelo Jellyfin, intervalo do calendário; mostra quais chaves do `.env` estão preenchidas e testa Jellyfin e TMDB |
+| Backups | textos anteriores de grupos/exceções/últimos vistos: **Ver texto** e **Restaurar** |
+
+Código das telas: `padronizar_telas.py` (fica ao lado do programa).
+
+## Chaves no `.env` (nada fica fixo no código)
+
+Em `C:\Projetos\.env` (ou ao lado do programa), além de `SERIES_PASTA`, `ORGANIZADOR_PASTA` e `LEGENDAS_EMAIL` / `LEGENDAS_SENHA`:
+
+| Chave | Para quê |
+|---|---|
+| `TMDB_API_KEY` | calendário de lançamentos e alerta de episódio novo (chave grátis em themoviedb.org > Configurações > API; aceita a chave v3 ou o token v4 que começa com `eyJ`) |
+| `JELLYFIN_URL` | endereço do Jellyfin, ex.: `http://localhost:8096` |
+| `JELLYFIN_API_KEY` | Painel do Jellyfin > Chaves de API |
+| `JELLYFIN_USUARIO` | usuário do Jellyfin que assiste ("Eu") |
+| `JELLYFIN_USUARIO_ESPOSA` | opcional: em "Eu e Esposa" só conta como visto o que os dois viram |
+| `SUBDL_API_KEY` | chave do subdl.com: segunda fonte de legendas pt-BR, usada quando o Legendas.net não tem a legenda |
+| `SUBDL_IDIOMAS` | opcional: código de idioma do SubDL (padrão `BR_PT`; **Testar SubDL** em Manutenção > Automações mostra o código que o SubDL informa para português do Brasil) |
+
+## Aba Séries
+
+Uma linha por série (grupos + o que está nas pastas): **último visto**, **próximo a ver**, quantos episódios **na fila**, **faltando** (buracos entre o próximo a ver e o último que está na pasta), **próximo lançamento** (TMDB) e **alerta**. Laranja = episódio novo que saiu e não está na pasta; azul = nada na fila para assistir; cinza = série pausada/abandonada/finalizada. O título da janela mostra quantas séries têm episódio novo.
+
+- **Atualizar calendário (TMDB)** consulta o TMDB (em segundo plano); ao abrir o programa, se o calendário estiver velho (padrão 12 h), atualiza sozinho.
+- Embaixo: **status** (acompanhando, pausada, abandonada, finalizada), **nota** (1 a 10) e **observação** de cada série. Séries que não estão "acompanhando" ficam fora dos alertas, do calendário, da busca de legendas e das legendas automáticas.
+- Em **Para assistir**, o cartão do próximo episódio de cada série fica com borda grossa e a marca `>> PROXIMO A ASSISTIR`.
+
+## Aba Estatísticas
+
+Total de episódios assistidos, no mês e nos últimos 30 dias, gráfico por mês (12 meses), séries mais assistidas e o espaço em disco por série (com o espaço livre do disco e quanto ocupam os episódios já vistos que continuam na pasta). Vem da tabela `assistidas`.
+
+## Aba Qualidade
+
+**Verificar** lista: **Faltando** (episódios que faltam), **Duplicado** (mais de um vídeo do mesmo episódio; fica o maior arquivo) e **Ja visto** (episódio até o último visto que ainda está na pasta). Nada é apagado sozinho: selecione e **Remover selecionados** (Lixeira, se estiver ligada em Para assistir).
+
+## Jellyfin
+
+- Depois de mover arquivos (Padronizar), baixar legendas ou remover arquivos, o programa pede ao Jellyfin para atualizar a biblioteca (no máximo uma vez a cada 20 s; desligue em Manutenção > Automações).
+- **Para assistir > Sincronizar com o Jellyfin**: o que o Jellyfin já marcou como visto vira "Assistida" aqui (mostra a lista e pergunta). Com **Marcar como assistido sem perguntar** (Automações) e o monitor ligado, faz isso sozinho a cada 10 min (sempre Lixeira).
 
 ## Aba Padronizar
 
 - Lê a pasta a cada atualização e renomeia para `Nome da Serie SxxEyy.ext` (vídeo e legenda).
-- Move para `<Grupo>\<Série>\episódio`, onde o grupo vem de `padronizar_grupos.txt` (`Série = Grupo`, ex.: `Eu` e `Eu e Esposa`). A subpasta por série é para o Jellyfin agrupar os episódios.
+- Move para `<Grupo>\<Série>\episódio`, onde o grupo vem da tabela `grupos` (`Série = Grupo`, ex.: `Eu` e `Eu e Esposa`). A subpasta por série é para o Jellyfin agrupar os episódios.
 - Não mexe em arquivo que ainda está sendo baixado (tamanho mudando, alterado há pouco, arquivo `.part` ao lado, em uso por outro programa).
-- Série nova, sem grupo, é registrada comentada no `padronizar_grupos.txt` para você escolher o grupo.
-- Tem monitoramento automático da pasta, **Desfazer último lote** (usa o `renomeacao_log.csv`) e edição das configurações com `.bak` do arquivo anterior.
+- Série nova, sem grupo, é registrada comentada em **Editar grupos** (`# Série = ???`) para você escolher o grupo.
+- Tem monitoramento automático da pasta, **Desfazer último lote** (usa a tabela `renomeacoes`) e edição das configurações com backup do texto anterior no banco.
 
 ## Aba Para assistir
 
@@ -26,7 +106,7 @@ O programa **não fica na pasta das séries**: ele trabalha em `C:\Séries` (ou 
 - Ao marcar **Assistida**, o vídeo e a legenda do episódio são removidos e a lista é atualizada. A pasta da série some se ficar vazia; a pasta do grupo nunca é apagada.
 - **Enviar para a Lixeira** (ligado por padrão) e **Perguntar antes de apagar** (ligado por padrão). Sem a Lixeira a exclusão é definitiva. Se o vídeo for maior que o limite da Lixeira, o Windows apaga direto.
 - Episódio em download aparece como "Baixando" e não pode ser marcado.
-- Cada remoção fica em `_Organizador\assistidas_log.csv`.
+- Cada remoção fica na tabela `assistidas` do banco.
 
 ## Pasta das séries
 
@@ -55,12 +135,18 @@ Gera `dist\PadronizarSeries.exe` e, por padrão, move para `C:\Automações` (a 
 
 ## Observações
 
-- Nada fica fixo no código: nomes de séries e grupos ficam nos arquivos de configuração.
+- Nada fica fixo no código: nomes de séries e grupos ficam no banco.
 - Arquivos de vídeo e legenda não vão para o Git (o `.gitignore` ignora `.exe`, `.env`, `build` e `dist`).
 
 ## Aba "Legendas" (proximos episodios)
 
-Para cada serie dos grupos, procura no Legendas.net as legendas dos episodios **seguintes ao ultimo visto**, sem digitar nome, temporada ou episodio. O "ultimo visto" vem de (vale o maior): `_Organizador\ultimos_vistos.txt` (botao *Informar ultimos vistos*, formato `Serie = S05E10`), do `assistidas_log.csv` (atualizado sozinho ao marcar **Assistida**) e, se nao houver nada, e estimado pelo primeiro episodio que ainda esta nas pastas.
+Para cada serie dos grupos, procura no Legendas.net as legendas dos episodios **seguintes ao ultimo visto**, sem digitar nome, temporada ou episodio. O "ultimo visto" vem de (vale o maior): tabela `ultimos_vistos` (Manutenção > Últimos vistos, formato `Serie = S05E10`), da tabela `assistidas` (atualizada sozinha ao marcar **Assistida**) e, se nao houver nada, e estimado pelo primeiro episodio que ainda esta nas pastas.
+
+Séries com status diferente de "acompanhando" não entram na busca. O último visto também pode ser informado em **Manutenção > Últimos vistos**.
+
+**Legendas automáticas**: marque *Baixar legendas automaticamente* (ou em Manutenção > Automações). Com o monitor da aba Padronizar ligado, a cada N minutos (padrão 30) o programa procura e baixa a legenda dos episódios que estão na pasta sem legenda (até 10 consultas por rodada; um episódio que ainda não tem legenda só é tentado de novo após 6 h). *Baixar legendas faltando agora* faz uma rodada na hora. **SubDL como segunda fonte**: com `SUBDL_API_KEY` no `.env`, quando o Legendas.net não tem a legenda do episódio o programa procura no SubDL (busca interativa, legendas automáticas e botão da aba Qualidade). A fonte aparece na mensagem e, na busca, como `[SubDL]` na coluna Situação. Só com o SubDL (sem `LEGENDAS_EMAIL`/`LEGENDAS_SENHA`) as legendas automáticas e a aba Qualidade também funcionam. Chave grátis: 2.000 requisições por dia.
+
+**Ajustar sincronia...** escolhe um `.srt` e soma/subtrai segundos de todas as falas (a cópia original vai para `_Organizador\backups_legendas`).
 
 *Buscar legendas dos proximos episodios* lista cada legenda encontrada (serie, episodio, versao, situacao: video SEM legenda / sem o video ainda). Selecione e use *Baixar selecionadas*: grava a `.srt` ao lado do video (a antiga, se existir, vai para `_Organizador\backups_legendas`); sem o video, nada e baixado. Requer `LEGENDAS_EMAIL` e `LEGENDAS_SENHA` no `.env` (o mesmo de `C:\Projetos\.env`). Usa so a biblioteca padrao (`legendas_serie.py`). Limite da API: busca 30/min (o programa espera ~2 s entre consultas); erros ficam em `_Organizador\legendas_erros.log`.
 

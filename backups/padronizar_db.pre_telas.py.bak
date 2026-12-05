@@ -1,0 +1,347 @@
+"""Banco de dados (SQLite) do Padronizar series.
+
+Substitui os arquivos padronizar_grupos.txt, padronizar_excecoes.txt, padronizar_config.txt, ultimos_vistos.txt,
+renomeacao_log.csv, assistidas_log.csv e legendas_estado.json. Tudo fica em UM arquivo: padronizar.db
+(na pasta _Organizador). Somente biblioteca padrao (sqlite3).
+
+Na primeira execucao os arquivos antigos sao importados e movidos para _Organizador\\backups\\pre_banco_<data>.
+"""
+import csv
+import json
+import os
+import re
+import shutil
+import sqlite3
+from contextlib import contextmanager
+from datetime import datetime
+
+NOME_BANCO = 'padronizar.db'
+
+CAB_CFG = ['# segundos que o video precisa ficar sem alteracao para ser considerado pronto (nao baixando)',
+           'segundos_estavel = 180',
+           '# idem para legendas (.srt etc.), que sao pequenas e gravadas de uma vez',
+           'segundos_estavel_legenda = 10',
+           '# sim = <Grupo>\\<Serie>\\episodio (necessario para Jellyfin/Plex agruparem as series); nao = direto no grupo',
+           'pasta_por_serie = sim']
+CAB_EXC = ['# chave (minusculas, sem pontos) = Nome correto. Linhas com # sao comentarios.',
+           '# Use apenas para casos que a regra automatica nao acerta.',
+           '# exemplo de formato: nome da serie em minusculas = Nome Correto']
+CAB_GRUPOS = ['# Em qual grupo (pasta) cada serie fica. Formato:  Nome da Serie = Grupo',
+              '# Serie fora desta lista nao e movida (fica na raiz) e o programa avisa.',
+              '# Serie nova aparece abaixo, comentada: tire o # e troque ??? pelo grupo.']
+CAB_ULT = ['# Ultimo episodio JA ASSISTIDO de cada serie (a aba Legendas procura as legendas dos episodios seguintes).',
+           '# Formato:  Nome da Serie = S05E10   (o programa tambem atualiza isso sozinho ao marcar "Assistida").',
+           '# Linhas com # sao ignoradas. Series ainda sem informacao aparecem abaixo, comentadas.']
+
+# nome da tabela -> (cabecalho do editor, aceita linhas comentadas?, valor das linhas novas comentadas)
+TABELAS = {
+    'grupos': (CAB_GRUPOS, True, '???'),
+    'excecoes': (CAB_EXC, False, None),
+    'ultimos_vistos': (CAB_ULT, True, 'S00E00'),
+}
+# nomes antigos dos arquivos -> tabela (o editor da tela ainda usa esses nomes)
+ARQUIVO_PARA_TABELA = {'padronizar_grupos.txt': 'grupos', 'padronizar_excecoes.txt': 'excecoes',
+                       'ultimos_vistos.txt': 'ultimos_vistos'}
+
+ESQUEMA = """
+CREATE TABLE IF NOT EXISTS meta (chave TEXT PRIMARY KEY, valor TEXT);
+CREATE TABLE IF NOT EXISTS config (chave TEXT PRIMARY KEY, valor TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS grupos (chave TEXT PRIMARY KEY, serie TEXT NOT NULL, valor TEXT NOT NULL,
+                                   ativo INTEGER NOT NULL DEFAULT 1);
+CREATE TABLE IF NOT EXISTS excecoes (chave TEXT PRIMARY KEY, serie TEXT NOT NULL, valor TEXT NOT NULL,
+                                     ativo INTEGER NOT NULL DEFAULT 1);
+CREATE TABLE IF NOT EXISTS ultimos_vistos (chave TEXT PRIMARY KEY, serie TEXT NOT NULL, valor TEXT NOT NULL,
+                                           ativo INTEGER NOT NULL DEFAULT 1);
+CREATE TABLE IF NOT EXISTS renomeacoes (id INTEGER PRIMARY KEY AUTOINCREMENT, data TEXT NOT NULL,
+                                        original TEXT NOT NULL, novo TEXT NOT NULL, desfeito_em TEXT);
+CREATE TABLE IF NOT EXISTS assistidas (id INTEGER PRIMARY KEY AUTOINCREMENT, data TEXT NOT NULL, serie TEXT NOT NULL,
+                                       temporada INTEGER, episodio INTEGER, arquivo TEXT, destino TEXT);
+CREATE TABLE IF NOT EXISTS legendas_estado (chave TEXT PRIMARY KEY, valor TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS backups_texto (id INTEGER PRIMARY KEY AUTOINCREMENT, data TEXT NOT NULL,
+                                          tabela TEXT NOT NULL, texto TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS ix_assistidas_serie ON assistidas (serie);
+CREATE INDEX IF NOT EXISTS ix_renomeacoes_desfeito ON renomeacoes (desfeito_em);
+"""
+
+_LINHA_ATIVA = re.compile(r'^\s*([^#=][^=]*?)\s*=\s*(.+?)\s*$')
+_LINHA_COMENTADA = re.compile(r'^\s*#\s*([^#=][^=]*?)\s*=\s*(.+?)\s*$')
+
+
+def agora():
+    return datetime.now().strftime('%Y-%m-%dT%H:%M:%S')
+
+
+def caminho_banco(pasta_cfg):
+    return os.path.join(pasta_cfg, NOME_BANCO)
+
+
+@contextmanager
+def conexao(banco):
+    """Abre, entrega, confirma (commit) e fecha. Uma conexao por chamada: seguro entre threads."""
+    os.makedirs(os.path.dirname(os.path.abspath(banco)), exist_ok=True)
+    c = sqlite3.connect(banco, timeout=15)
+    c.row_factory = sqlite3.Row
+    try:
+        c.execute('PRAGMA foreign_keys = ON')
+        yield c
+        c.commit()
+    except BaseException:
+        c.rollback()
+        raise
+    finally:
+        c.close()
+
+
+# ------------------------------------------------------------------ inicio e migracao
+_PRONTOS = set()          # bancos ja preparados neste processo (evita refazer a cada consulta)
+resumo_importacao = None  # preenchido na primeira importacao; a tela mostra e limpa
+
+
+def iniciar(banco, pasta_cfg):
+    """Cria as tabelas e, uma unica vez, importa os arquivos antigos. Seguro chamar sempre."""
+    global resumo_importacao
+    chave = os.path.normcase(os.path.abspath(banco))
+    if chave in _PRONTOS and os.path.exists(banco):
+        return None
+    with conexao(banco) as c:
+        c.executescript(ESQUEMA)
+        pronto = c.execute("SELECT 1 FROM meta WHERE chave='migrado_arquivos'").fetchone()
+        for linha in CAB_CFG:                                        # padroes da configuracao (nao sobrescreve)
+            m = _LINHA_ATIVA.match(linha)
+            if m:
+                c.execute('INSERT OR IGNORE INTO config (chave, valor) VALUES (?, ?)', (m.group(1).lower(), m.group(2)))
+        if pronto:
+            _PRONTOS.add(chave)
+            return None
+        resumo, movidos = _importar_arquivos(c, pasta_cfg)
+        c.execute("INSERT OR REPLACE INTO meta VALUES ('migrado_arquivos', ?)", (agora(),))
+        c.execute("INSERT OR REPLACE INTO meta VALUES ('migracao_resumo', ?)", (json.dumps(resumo, ensure_ascii=False),))
+    _mover_originais(pasta_cfg, movidos)                             # so depois do commit
+    _PRONTOS.add(chave)
+    resumo_importacao = resumo
+    return resumo
+
+
+def _ler_texto(caminho):
+    with open(caminho, encoding='utf-8-sig') as f:
+        return f.read()
+
+
+def _importar_arquivos(c, pasta_cfg):
+    resumo, movidos = {}, []
+
+    def existe(nome):
+        p = os.path.join(pasta_cfg, nome)
+        return p if os.path.isfile(p) else None
+
+    p = existe('padronizar_config.txt')
+    if p:
+        n = 0
+        for linha in _ler_texto(p).splitlines():
+            m = _LINHA_ATIVA.match(linha)
+            if m:
+                c.execute('INSERT OR REPLACE INTO config (chave, valor) VALUES (?, ?)', (m.group(1).lower(), m.group(2)))
+                n += 1
+        resumo['config'] = n
+        movidos.append(p)
+    for arquivo, tabela in ARQUIVO_PARA_TABELA.items():
+        p = existe(arquivo)
+        if p:
+            resumo[tabela] = _gravar_linhas(c, tabela, _ler_texto(p), guardar_backup=False)
+            movidos.append(p)
+    for nome in sorted(os.listdir(pasta_cfg)) if os.path.isdir(pasta_cfg) else []:
+        baixo = nome.lower()
+        caminho = os.path.join(pasta_cfg, nome)
+        if baixo == 'renomeacao_log.csv' or re.fullmatch(r'renomeacao_log_desfeito_\d{8}_\d{6}\.csv', baixo):
+            desfeito = None
+            m = re.search(r'_(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})\.csv$', baixo)
+            if m:
+                desfeito = '{}-{}-{}T{}:{}:{}'.format(*m.groups())
+            elif baixo != 'renomeacao_log.csv':
+                desfeito = agora()
+            n = 0
+            with open(caminho, newline='', encoding='utf-8-sig') as f:
+                for r in csv.DictReader(f):
+                    if r.get('Original') and r.get('Novo'):
+                        c.execute('INSERT INTO renomeacoes (data, original, novo, desfeito_em) VALUES (?,?,?,?)',
+                                  (r.get('Data') or '', r['Original'], r['Novo'], desfeito))
+                        n += 1
+            resumo[nome] = n
+            movidos.append(caminho)
+    p = existe('assistidas_log.csv')
+    if p:
+        n = 0
+        with open(p, newline='', encoding='utf-8-sig') as f:
+            for r in csv.DictReader(f):
+                try:
+                    t, e = int(r.get('Temporada')), int(r.get('Episodio'))
+                except (TypeError, ValueError):
+                    t = e = None
+                c.execute('INSERT INTO assistidas (data, serie, temporada, episodio, arquivo, destino) VALUES (?,?,?,?,?,?)',
+                          (r.get('Data') or '', r.get('Serie') or '', t, e, r.get('Arquivo'), r.get('Destino')))
+                n += 1
+        resumo['assistidas'] = n
+        movidos.append(p)
+    p = existe('legendas_estado.json')
+    if p:
+        with open(p, encoding='utf-8') as f:
+            est = json.load(f)
+        for k, v in est.items():
+            c.execute('INSERT OR REPLACE INTO legendas_estado (chave, valor) VALUES (?, ?)',
+                      (k, json.dumps(v, ensure_ascii=False)))
+        resumo['legendas_estado'] = len(est)
+        movidos.append(p)
+    return resumo, movidos
+
+
+def _mover_originais(pasta_cfg, arquivos):
+    if not arquivos:
+        return
+    destino = os.path.join(pasta_cfg, 'backups', f'pre_banco_{datetime.now():%Y%m%d_%H%M%S}')
+    os.makedirs(destino, exist_ok=True)
+    for a in arquivos:
+        try:
+            shutil.move(a, os.path.join(destino, os.path.basename(a)))
+        except OSError:
+            pass
+
+
+# ------------------------------------------------------------------ tabelas chave = valor
+def ler_dict(banco, tabela):
+    """{chave em minusculas: valor} das linhas ativas (igual ao antigo ler_config)."""
+    with conexao(banco) as c:
+        if tabela == 'config':
+            return {r['chave']: r['valor'] for r in c.execute('SELECT chave, valor FROM config')}
+        return {r['chave']: r['valor'] for r in c.execute(f'SELECT chave, valor FROM {tabela} WHERE ativo = 1')}
+
+
+def chaves_conhecidas(banco, tabela):
+    """Todas as chaves da tabela, ativas ou comentadas (para nao repetir serie ja listada)."""
+    with conexao(banco) as c:
+        return {r['chave'] for r in c.execute(f'SELECT chave FROM {tabela}')}
+
+
+def acrescentar_comentadas(banco, tabela, nomes):
+    """Insere como comentadas as series que ainda nao estao na tabela. Devolve as inseridas (ordenadas)."""
+    padrao = TABELAS[tabela][2]
+    with conexao(banco) as c:
+        conhecidas = {r['chave'] for r in c.execute(f'SELECT chave FROM {tabela}')}
+        novas = sorted({n for n in nomes if n.lower() not in conhecidas}, key=str.lower)
+        for n in novas:
+            c.execute(f'INSERT INTO {tabela} (chave, serie, valor, ativo) VALUES (?, ?, ?, 0)', (n.lower(), n, padrao))
+    return novas
+
+
+def texto(banco, tabela):
+    """Texto para o editor da tela: cabecalho + 'Serie = valor' (ativas primeiro; comentadas com #)."""
+    cab, aceita_comentada, _ = TABELAS[tabela]
+    with conexao(banco) as c:
+        linhas = list(cab)
+        ativas = c.execute(f'SELECT serie, valor FROM {tabela} WHERE ativo = 1 ORDER BY serie COLLATE NOCASE').fetchall()
+        lixo = c.execute(f'SELECT serie, valor FROM {tabela} WHERE ativo = 0 ORDER BY serie COLLATE NOCASE').fetchall()
+    linhas += [f"{r['serie']} = {r['valor']}" for r in ativas]
+    if lixo:
+        linhas.append('')
+        linhas += [f"# {r['serie']} = {r['valor']}" for r in lixo]
+    return '\n'.join(linhas) + '\n'
+
+
+def _gravar_linhas(c, tabela, conteudo, guardar_backup=True):
+    """Substitui o conteudo da tabela pelo texto (formato 'Serie = valor'). Devolve quantas linhas ativas."""
+    cab, aceita_comentada, _ = TABELAS[tabela]
+    if guardar_backup:
+        antes = c.execute(f'SELECT serie, valor, ativo FROM {tabela}').fetchall()
+        if antes:
+            ant = '\n'.join(('' if r['ativo'] else '# ') + f"{r['serie']} = {r['valor']}" for r in antes)
+            c.execute('INSERT INTO backups_texto (data, tabela, texto) VALUES (?, ?, ?)', (agora(), tabela, ant))
+    linhas, vistos = [], set()
+    for linha in conteudo.splitlines():
+        if not linha.strip():
+            continue
+        m = _LINHA_ATIVA.match(linha)
+        ativo = 1
+        if not m and aceita_comentada:
+            m = _LINHA_COMENTADA.match(linha)
+            ativo = 0
+            if m and ':' in m.group(1):                  # linha de cabecalho ("Formato: ... = ...")
+                m = None
+        if not m:
+            continue
+        valor = m.group(2)
+        if tabela == 'ultimos_vistos':                   # guarda so o SxxEyy (sem o comentario do arquivo antigo)
+            mv = re.search(r'[sS](\d{1,2})[eE](\d{1,3})', valor)
+            if mv:
+                valor = f'S{int(mv.group(1)):02d}E{int(mv.group(2)):02d}'
+        chave = m.group(1).lower()
+        if chave in vistos:                              # repetida: vale a ultima ativa
+            linhas = [x for x in linhas if x[0] != chave]
+        vistos.add(chave)
+        linhas.append((chave, m.group(1), valor, ativo))
+    c.execute(f'DELETE FROM {tabela}')
+    c.executemany(f'INSERT INTO {tabela} (chave, serie, valor, ativo) VALUES (?, ?, ?, ?)', linhas)
+    return sum(1 for x in linhas if x[3])
+
+
+def salvar_texto(banco, tabela, conteudo):
+    """Grava o texto do editor na tabela; o conteudo anterior fica em backups_texto."""
+    with conexao(banco) as c:
+        return _gravar_linhas(c, tabela, conteudo)
+
+
+# ------------------------------------------------------------------ renomeacoes (log / desfazer)
+def registrar_renomeacao(banco, original, novo):
+    with conexao(banco) as c:
+        return c.execute('INSERT INTO renomeacoes (data, original, novo) VALUES (?, ?, ?)',
+                         (agora(), original, novo)).lastrowid
+
+
+def apagar_renomeacao(banco, rid):
+    with conexao(banco) as c:
+        c.execute('DELETE FROM renomeacoes WHERE id = ?', (rid,))
+
+
+def renomeacoes_pendentes(banco, limite=None):
+    """Linhas ainda nao desfeitas, da mais recente para a mais antiga: dicts Data/Original/Novo/id."""
+    sql = 'SELECT id, data, original, novo FROM renomeacoes WHERE desfeito_em IS NULL ORDER BY id DESC'
+    if limite:
+        sql += f' LIMIT {int(limite)}'
+    with conexao(banco) as c:
+        return [{'id': r['id'], 'Data': r['data'], 'Original': r['original'], 'Novo': r['novo']} for r in c.execute(sql)]
+
+
+def marcar_desfeitas(banco, ids):
+    with conexao(banco) as c:
+        c.executemany('UPDATE renomeacoes SET desfeito_em = ? WHERE id = ?', [(agora(), i) for i in ids])
+
+
+# ------------------------------------------------------------------ assistidas
+def registrar_assistidas(banco, serie, temporada, episodio, itens):
+    """itens = [(arquivo_relativo, destino)]"""
+    with conexao(banco) as c:
+        c.executemany('INSERT INTO assistidas (data, serie, temporada, episodio, arquivo, destino) VALUES (?,?,?,?,?,?)',
+                      [(agora(), serie, temporada, episodio, a, d) for a, d in itens])
+
+
+def assistidas(banco):
+    """[(serie, temporada, episodio)] de tudo que ja foi marcado como assistido."""
+    with conexao(banco) as c:
+        return [(r['serie'], r['temporada'], r['episodio']) for r in
+                c.execute('SELECT serie, temporada, episodio FROM assistidas WHERE temporada IS NOT NULL')]
+
+
+# ------------------------------------------------------------------ estado da aba Legendas
+def ler_estado(banco):
+    with conexao(banco) as c:
+        est = {}
+        for r in c.execute('SELECT chave, valor FROM legendas_estado'):
+            try:
+                est[r['chave']] = json.loads(r['valor'])
+            except ValueError:
+                pass
+        return est
+
+
+def gravar_estado(banco, est):
+    with conexao(banco) as c:
+        c.executemany('INSERT OR REPLACE INTO legendas_estado (chave, valor) VALUES (?, ?)',
+                      [(k, json.dumps(v, ensure_ascii=False)) for k, v in est.items()])
