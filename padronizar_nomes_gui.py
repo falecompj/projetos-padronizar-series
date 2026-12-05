@@ -41,6 +41,10 @@ try:
     import padronizar_painel
 except ImportError:
     padronizar_painel = None
+try:
+    import legendas_busca        # aba "Buscar legenda" (antigo projeto legendas); precisa do pacote requests
+except ImportError:
+    legendas_busca = None
 
 try:
     import tkinter as tk
@@ -48,7 +52,7 @@ try:
 except ImportError:  # permite importar a logica sem interface (testes)
     tk = None
 
-VERSAO = '2026.12.05-c (painel de series, calendario, Jellyfin, legendas automaticas)'   # aparece no titulo da janela: confira para saber o que esta rodando
+VERSAO = '2026.12.05-d (Controle de series: painel, calendario, Jellyfin, legendas Legendas.net/SubDL, busca de legenda)'   # aparece no titulo da janela: confira para saber o que esta rodando
 EXTENSOES = {'.mkv', '.mp4', '.avi', '.srt', '.ass', '.sub', '.idx'}
 MINUSCULAS = {'a', 'an', 'and', 'as', 'at', 'but', 'by', 'de', 'do', 'da', 'das', 'dos', 'e',
               'for', 'in', 'of', 'on', 'or', 'the', 'to', 'with'}
@@ -63,13 +67,28 @@ PASTA_FERRAMENTAS = '_Organizador'
 LEGENDAS = {'.srt', '.ass', '.sub', '.idx'}
 
 
-ORGANIZADOR_PADRAO = r'C:\Projetos\padronizar-series\_Organizador'
+# o projeto se chama Controle de Series (pasta controle-series); a pasta antiga padronizar-series continua valendo ate ser renomeada
+PROJETOS_PADRAO = (r'C:\Projetos\controle-series', r'C:\Projetos\padronizar-series')
+
+
+def _organizador_padrao():
+    """_Organizador do projeto: o que ja existe (controle-series primeiro); senao a primeira pasta de projeto que existir."""
+    for p in PROJETOS_PADRAO:
+        if os.path.isdir(os.path.join(p, '_Organizador')):
+            return os.path.join(p, '_Organizador')
+    for p in PROJETOS_PADRAO:
+        if os.path.isdir(p):
+            return os.path.join(p, '_Organizador')
+    return PROJETOS_PADRAO[0] + '\\_Organizador'
+
+
+ORGANIZADOR_PADRAO = _organizador_padrao()
 
 
 def dir_cfg(pasta):
     """Pasta onde ficam configuracoes, logs e backups (_Organizador). Ordem:
     1) variavel ORGANIZADOR_PASTA (ambiente ou .env);
-    2) a pasta _Organizador do projeto, em C:/Projetos/padronizar-series (se esse projeto existir);
+    2) a pasta _Organizador do projeto, em C:/Projetos/controle-series (ou padronizar-series, o nome antigo), se existir;
     3) a pasta _Organizador dentro da pasta das series (como era antes)."""
     cand = os.environ.get('ORGANIZADOR_PASTA')
     if not cand:
@@ -79,8 +98,9 @@ def dir_cfg(pasta):
         cand = cand or env_embutido().get('ORGANIZADOR_PASTA')
     if cand:
         return os.path.abspath(cand)
-    if os.path.isdir(os.path.dirname(ORGANIZADOR_PADRAO)):
-        return ORGANIZADOR_PADRAO
+    padrao = _organizador_padrao()
+    if os.path.isdir(os.path.dirname(padrao)):
+        return padrao
     return os.path.join(pasta, PASTA_FERRAMENTAS)
 
 
@@ -420,7 +440,7 @@ def env_dicts(pasta):
     base = os.path.dirname(sys.executable if getattr(sys, 'frozen', False) else os.path.abspath(sys.argv[0]))
     vistos, saida = set(), []
     projetos = os.path.dirname(os.path.dirname(dir_cfg(pasta)))     # C:\\Projetos (pai do projeto; la fica o .env geral)
-    for d in (base, os.path.dirname(base), pasta, os.path.dirname(pasta), projetos, os.path.dirname(ORGANIZADOR_PADRAO.rstrip('\\'))):
+    for d in (base, os.path.dirname(base), pasta, os.path.dirname(pasta), projetos, os.path.dirname(_organizador_padrao().rstrip('\\'))):
         d = os.path.normcase(os.path.abspath(d))
         if d not in vistos:
             vistos.add(d)
@@ -618,7 +638,7 @@ class App(tk.Tk if tk else object):
         self._leg_auto_ocupado = False
         self._jf_auto_ultimo = 0.0
         self._alertas = 0
-        self.title(f'Padronizar series  -  versao {VERSAO}')
+        self.title(f'Controle de series  -  versao {VERSAO}')
         self.aplicar_icone()
         self.geometry('980x680')
         self.minsize(760, 520)
@@ -689,6 +709,9 @@ class App(tk.Tk if tk else object):
         self.abas.add(self.aba_series, text='Series')
         self.aba_legendas = AbaLegendas(self.abas, self)
         self.abas.add(self.aba_legendas, text='Legendas')
+        if legendas_busca is not None:
+            self.aba_busca = legendas_busca.AbaBuscarLegenda(self.abas, self, lambda: env_dicts(self.pasta))
+            self.abas.add(self.aba_busca, text='Buscar legenda')
         self.aba_estat = padronizar_painel.AbaEstatisticas(self.abas, self, mod)
         self.abas.add(self.aba_estat, text='Estatisticas')
         self.aba_qualidade = padronizar_painel.AbaQualidade(self.abas, self, mod)
@@ -718,7 +741,7 @@ class App(tk.Tk if tk else object):
 
     def definir_alertas(self, n):
         self._alertas = n
-        self.title(f'Padronizar series  -  versao {VERSAO}' + (f'  -  {n} serie(s) com episodio novo' if n else ''))
+        self.title(f'Controle de series  -  versao {VERSAO}' + (f'  -  {n} serie(s) com episodio novo' if n else ''))
 
     # -- tarefas em segundo plano (Jellyfin, legendas automaticas)
     def _drenar_app(self):

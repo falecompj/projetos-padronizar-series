@@ -1,20 +1,23 @@
-# Padronizar séries
+# Controle de séries
 
-Organiza as séries baixadas e controla o que já foi assistido, numa janela (Tkinter). Usa só a biblioteca padrão do Python.
+Organiza as séries baixadas, controla o que já foi assistido e busca/baixa as legendas, numa janela (Tkinter). Reúne os antigos projetos *Padronizar séries* e *Legendas*. Usa a biblioteca padrão do Python; só a aba **Buscar legenda** precisa do pacote `requests` (sem ele, as outras abas funcionam normalmente).
 
 ## O que tem aqui
 
 | Arquivo | Para quê |
 |---|---|
-| `padronizar_nomes_gui.py` | Programa (abas **Padronizar**, **Para assistir**, **Séries**, **Legendas**, **Estatísticas**, **Qualidade** e **Manutenção**) |
+| `padronizar_nomes_gui.py` | Programa (abas **Padronizar**, **Para assistir**, **Séries**, **Legendas**, **Buscar legenda**, **Estatísticas**, **Qualidade** e **Manutenção**) |
 | `padronizar_painel.py` | Telas das abas Séries, Estatísticas e Qualidade e o ajuste de sincronia de legenda |
 | `padronizar_extras.py` | Lógica sem tela: TMDB (calendário), Jellyfin, ajuste de `.srt`, painel por série, duplicados, estatísticas, legendas automáticas |
 | `padronizar_telas.py` | Aba Manutenção (telas de cadastro e consulta) |
 | `padronizar_db.py` | Banco de dados SQLite (grupos, exceções, histórico, assistidas, estado das legendas) |
-| `legendas_serie.py` | Cliente do Legendas.net (aba Legendas) |
+| `legendas_serie.py` | Cliente do Legendas.net usado nas legendas automáticas e na aba Legendas |
+| `legendas_busca.py` | Aba **Buscar legenda** (antigo programa *Legendas*): busca pelo nome da série, escolhe a série, lista as legendas, baixa, copia URL/nome, baixa o pôster |
+| `legendas_client.py` | Cliente completo da API do Legendas.net usado pela aba Buscar legenda (também roda em linha de comando: `python legendas_client.py`) |
+| `requirements.txt` | `requests` (aba Buscar legenda) |
 | `icone.ico` | Ícone da janela e do `.exe` |
 
-O programa **não fica na pasta das séries**: ele trabalha em `C:\Séries` (ou na pasta definida em `SERIES_PASTA`). Os dados ficam no banco `padronizar.db`, em `C:\Projetos\padronizar-series\_Organizador` (pasta fora do Git; mude com `ORGANIZADOR_PASTA` no `.env`). Na primeira abertura o programa move para lá o que ainda estiver em `C:\Séries\_Organizador`.
+O programa **não fica na pasta das séries**: ele trabalha em `C:\Séries` (ou na pasta definida em `SERIES_PASTA`). Os dados ficam no banco `padronizar.db`, em `C:\Projetos\controle-series\_Organizador` (ou `padronizar-series`, o nome antigo da pasta, enquanto ela não for renomeada; pasta fora do Git; mude com `ORGANIZADOR_PASTA` no `.env`). Na primeira abertura o programa move para lá o que ainda estiver em `C:\Séries\_Organizador`.
 
 ## Banco de dados (SQLite)
 
@@ -117,6 +120,10 @@ O programa procura a pasta nesta ordem:
 3. `C:\Séries`, se existir;
 4. a própria pasta do programa.
 
+## Aba Buscar legenda (antigo programa Legendas)
+
+Digite o nome da série (e, se quiser, temporada e episódio): a lista mostra as séries encontradas (a certa é escolhida sozinha quando o nome bate exatamente) e depois as legendas e a URL do episódio. Duplo clique numa legenda baixa o arquivo (na pasta fixada, se a opção estiver marcada, ou perguntando). Credenciais no `.env` da raiz de `C:\Projetos`: `LEGENDAS_EMAIL`, `LEGENDAS_SENHA` e, opcionalmente, `TMDB_API_KEY` (completa a lista com séries do TMDB e baixa o pôster). A pasta de download escolhida fica em `%APPDATA%\Legendas\config.json`.
+
 ## Uso
 
 ```powershell
@@ -128,10 +135,10 @@ python padronizar_nomes_gui.py
 Pelo `gerar_exes.ps1` da raiz de `C:\Projetos`:
 
 ```powershell
-.\gerar_exes.ps1 -Somente PadronizarSeries
+.\gerar_exes.ps1 -Somente ControleSeries
 ```
 
-Gera `dist\PadronizarSeries.exe` e, por padrão, move para `C:\Automações` (a versão anterior vai para `_antigos`). O programa não usa senhas; se o `.exe` ficar em outra pasta e as séries não estiverem em `C:\Séries`, crie um `.env` ao lado dele com `SERIES_PASTA=...`. **Não envie o `.exe` ao Git.**
+Gera `dist\ControleSeries.exe` e, por padrão, move para `C:\Automações` (a versão anterior vai para `_antigos`). O programa não usa senhas; se o `.exe` ficar em outra pasta e as séries não estiverem em `C:\Séries`, crie um `.env` ao lado dele com `SERIES_PASTA=...`. **Não envie o `.exe` ao Git.**
 
 ## Observações
 
@@ -155,25 +162,27 @@ Séries com status diferente de "acompanhando" não entram na busca. O último v
 
 - Pasta: `padronizar-series`
 - Repositorio: falecompj/projetos-padronizar-series
-- Arquivos versionados: 42
-- Por tipo: .bak (30), .ps1 (4), .py (3), .ico (2), .gitignore (1), .md (1), .spec (1)
-
-### Executaveis (gerar_exes.ps1)
-
-| Executavel | Script | Tipo |
-|---|---|---|
-| PadronizarSeries.exe | `padronizar_nomes_gui.py` | janela (GUI) |
+- Arquivos versionados: 81
+- Por tipo: .bak (61), .py (9), .ps1 (4), .ico (2), .spec (2), .gitignore (1), .md (1), .txt (1)
 
 ### Arquivos na raiz da pasta
 
+- `ControleSeries.spec`
 - `gerar_exes.ps1`
 - `icone.ico`
+- `legendas_busca.py`
+- `legendas_client.py`
 - `legendas_serie.py`
 - `mover_para_projetos.ps1`
+- `padronizar_db.py`
+- `padronizar_extras.py`
 - `padronizar_nomes_gui.py`
+- `padronizar_painel.py`
+- `padronizar_telas.py`
 - `PadronizarSeries.spec`
+- `requirements.txt`
 
 ### Subpastas
 
-- `backups/` (34 arquivo(s))
+- `backups/` (65 arquivo(s))
 <!-- AUTO:FIM -->

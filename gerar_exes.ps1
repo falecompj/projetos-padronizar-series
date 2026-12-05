@@ -1,7 +1,7 @@
-# gerar_exes.ps1 (C:\Projetos\padronizar-series) - gera o .exe (PyInstaller) do Padronizar series e, se quiser, move para C:\Automacoes.
+# gerar_exes.ps1 (C:\Projetos\controle-series) - gera o .exe (PyInstaller) do Controle de Series e, se quiser, move para C:\Automacoes.
 # Mesmo padrao do gerar_exes.ps1 de C:\Projetos.
 #
-# Uso (na pasta C:\Projetos\padronizar-series):
+# Uso (na pasta do projeto, C:\Projetos\controle-series):
 #   .\gerar_exes.ps1                                  -> pergunta 32 ou 64 bits e gera
 #   .\gerar_exes.ps1 -Todos                           -> gera sem perguntar (64 bits)
 #   (PADRAO: depois de gerar, MOVE o .exe para C:\Automacoes; a versao antiga vai para _antigos. Use -NaoMover para so gerar)
@@ -40,7 +40,7 @@ if ($Bits32 -and -not $PSBoundParameters.ContainsKey('Python')) { $Python = @('p
 $tmp = $raiz
 
 # nome do exe | script | janela (sem console) | opcoes extras do PyInstaller
-$item = @{ Nome = 'PadronizarSeries'; Script = 'padronizar_nomes_gui.py'; Janela = $true; Extra = @('--hidden-import', 'padronizar_db', '--hidden-import', 'padronizar_telas', '--hidden-import', 'padronizar_extras', '--hidden-import', 'padronizar_painel', '--hidden-import', 'legendas_serie') }
+$item = @{ Nome = 'ControleSeries'; Script = 'padronizar_nomes_gui.py'; Janela = $true; Extra = @('--hidden-import', 'padronizar_db', '--hidden-import', 'padronizar_telas', '--hidden-import', 'padronizar_extras', '--hidden-import', 'padronizar_painel', '--hidden-import', 'legendas_serie', '--hidden-import', 'legendas_busca', '--hidden-import', 'legendas_client', '--hidden-import', 'requests') }
 
 function Registrar([string]$msg, [string]$cor = 'Gray') {
     Write-Host $msg -ForegroundColor $cor
