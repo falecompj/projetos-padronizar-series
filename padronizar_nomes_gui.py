@@ -664,7 +664,7 @@ class App(tk.Tk if tk else object):
 
         mon = ttk.Frame(aba, padding=(10, 2))
         mon.pack(fill='x')
-        self.var_mon = tk.BooleanVar(value=False)
+        self.var_mon = tk.BooleanVar(value=True)      # monitorar a pasta fica ligado ao abrir
         self.var_auto = tk.BooleanVar(value=True)
         self.var_seg = tk.IntVar(value=60)
         ttk.Checkbutton(mon, text='Monitorar a pasta a cada', variable=self.var_mon, command=self.ciclo_monitor).pack(side='left')
@@ -720,6 +720,8 @@ class App(tk.Tk if tk else object):
         self.abas.add(self.manutencao, text='Manutencao')
         self.abas.bind('<<NotebookTabChanged>>', self.ao_trocar_aba)
         self.atualizar()
+        if self.var_mon.get():                        # primeiro ciclo do monitor so depois do intervalo (ja atualizou agora)
+            self._job = self.after(max(5, self.var_seg.get()) * 1000, self.ciclo_monitor)
         self.after(500, self._drenar_app)
         self.after(3000, self._inicio_painel)
 
@@ -946,6 +948,33 @@ class App(tk.Tk if tk else object):
             jan.destroy()
             self.atualizar()
         ttk.Button(jan, text='Salvar (guarda backup do anterior no banco)', command=salvar).pack(pady=(0, 8))
+
+    def destino_legenda(self, nome, temporada, episodio):
+        """Para a aba Buscar legenda: (pasta, nome sem extensao) onde salvar a legenda se a serie ja esta em C:\\Series.
+        Usa o nome do video do episodio, se ele ja estiver la; senao 'Serie SxxExx'. None se a serie nao existe na biblioteca."""
+        if ext is None:
+            return None
+        alvo = ext.norm(nome)
+        meus = [e for e in listar_biblioteca(self.pasta) if ext.norm(e['serie']) == alvo]
+        if not meus:
+            return None
+        try:
+            t, ep = int(temporada), int(episodio)
+        except (TypeError, ValueError):
+            t = ep = None
+
+        def videos(e):
+            return [a for a in e['arquivos'] if os.path.splitext(a)[1].lower() in ('.mkv', '.mp4', '.avi')]
+        for e in meus:                                   # o video desse episodio ja esta la: usa o mesmo nome
+            if t is not None and (e['temporada'], e['episodio']) == (t, ep) and videos(e):
+                v = videos(e)[0]
+                return os.path.dirname(v), os.path.splitext(os.path.basename(v))[0]
+        if t is None:
+            return None
+        for e in meus:                                   # senao, a pasta onde estao os outros episodios da serie
+            if videos(e):
+                return os.path.dirname(videos(e)[0]), f"{meus[0]['serie']} {ext.se_txt(t, ep)}"
+        return None
 
     def ciclo_monitor(self):
         if getattr(self, '_job', None):          # evita dois ciclos ao ligar/desligar rapido

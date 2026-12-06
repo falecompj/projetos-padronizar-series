@@ -15,6 +15,7 @@ import queue
 import re
 import sys
 import threading
+import zipfile
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
@@ -526,8 +527,12 @@ class AbaBuscarLegenda(ttk.Frame):
         if idx is None:
             messagebox.showinfo("Baixar", "Selecione uma legenda na lista.")
             return
+        item = self.items[idx]
+        destino = self._destino_na_serie(item)           # serie ja existe em C:\Series: salva ao lado dos episodios
         folder = self.v_dest.get().strip()
-        if not (self.v_fix.get() and folder):           # pasta fixada: baixa direto, sem perguntar
+        if destino:
+            folder = destino[0]
+        elif not (self.v_fix.get() and folder):         # pasta fixada: baixa direto, sem perguntar
             initial = Path(folder or lc.DEST_DIR)
             initial.mkdir(parents=True, exist_ok=True)
             folder = filedialog.askdirectory(title="Pasta de destino", initialdir=str(initial))
@@ -535,20 +540,53 @@ class AbaBuscarLegenda(ttk.Frame):
                 return
             self.v_dest.set(str(Path(folder)))          # lembra a última pasta usada (como sugestão)
             self._save_dest()
-        item = self.items[idx]
 
         def work() -> Path:
-            return self._get_client().download_tv(item, dest_dir=folder)
+            path = self._get_client().download_tv(item, dest_dir=folder)
+            return self._nomear_na_serie(path, destino[1]) if destino else path
 
         def done(path: Any, error: Exception | None) -> None:
             if error is not None:
                 self._status("Erro no download.")
                 messagebox.showerror("Erro no download", str(error))
                 return
-            self._status(f"Arquivo salvo em: {path}")
-            messagebox.showinfo("Download concluído", f"Arquivo salvo em:\n{path}")
+            onde = "na pasta da série" if destino else "em"
+            self._status(f"Arquivo salvo {onde}: {path}")
+            messagebox.showinfo("Download concluído", f"Arquivo salvo {onde}:\n{path}")
 
         self._run(work, done, "Baixando arquivo...")
+
+    def _destino_na_serie(self, item: dict[str, Any]) -> tuple[str, str] | None:
+        """(pasta, nome sem extensão) se a série da legenda já existe na biblioteca do Controle de séries; senão None."""
+        achar = getattr(self.app, "destino_legenda", None)
+        if achar is None:
+            return None
+        try:
+            return achar(item.get("name") or "", item.get("season"), item.get("episode"))
+        except Exception:
+            return None
+
+    @staticmethod
+    def _nomear_na_serie(path: Path, base: str) -> Path:
+        """Deixa a legenda com o nome padrão do episódio (abre o .zip se vier compactado). Não sobrescreve legenda existente."""
+        alvo = path.with_name(base + ".srt")
+        if alvo.exists() and alvo != path:
+            return path                                  # já existe legenda desse episódio: mantém o nome do site
+        if path.suffix.lower() == ".zip":
+            try:
+                with zipfile.ZipFile(path) as z:
+                    srts = [n for n in z.namelist() if n.lower().endswith(".srt")]
+                    if srts:
+                        alvo.write_bytes(z.read(srts[0]))
+                        path.unlink()
+                        return alvo
+            except zipfile.BadZipFile:
+                pass
+            return path
+        if path.suffix.lower() == ".srt":
+            path.replace(alvo)
+            return alvo
+        return path
 
     def _show_poster(self, tmdb_id: Any) -> None:
         """Mostra a miniatura do pôster da série (busca em segundo plano, com cache)."""
