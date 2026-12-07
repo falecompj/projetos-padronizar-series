@@ -1197,13 +1197,18 @@ class AbaLegendas(ttk.Frame if tk else object):
                             itens = self._itens_subdl(subdl, nome, tid, temp, ep)
                         if itens:
                             achou += 1
-                            sit = 'video SEM legenda' if video else 'sem o video (baixa na pasta da serie)'
-                            if itens[0].get('_subdl'):
-                                sit += ' [SubDL]'
-                            if len(itens) > 1:
-                                sit += f' - {len(itens)} versoes'
-                            self.fila.put(('linha', dict(serie=nome, grupo=grupo, temporada=temp, episodio=ep,
-                                                         item=itens[0], video=video, sit=sit)))
+                            base = 'video SEM legenda' if video else 'sem o video (baixa na pasta da serie)'
+                            itens = sorted(itens, key=lambda i: not self._validada(i))     # validadas primeiro
+                            for k, it in enumerate(itens, 1):                              # UMA linha por versao
+                                sit = base
+                                if it.get('_subdl'):
+                                    sit += ' [SubDL]'
+                                if self._validada(it):
+                                    sit += ' [validada]'
+                                if len(itens) > 1:
+                                    sit += f' - versao {k}/{len(itens)}'
+                                self.fila.put(('linha', dict(serie=nome, grupo=grupo, temporada=temp, episodio=ep,
+                                                             item=it, video=video, sit=sit)))
                             ep, saltou = ep + 1, False
                         elif video:                         # tenho o video, a legenda ainda nao saiu: olha o seguinte
                             ep += 1
@@ -1226,6 +1231,15 @@ class AbaLegendas(ttk.Frame if tk else object):
             self.fila.put(('estado', estado))
         finally:
             self.fila.put(('fim', 'busca'))
+
+    @staticmethod
+    def _validada(item):
+        """True se a API marcar a legenda como validada (o nome do campo varia: validated/is_validated/verified...)."""
+        for k, v in item.items():
+            kk = str(k).lower()
+            if ('valid' in kk or 'verif' in kk) and v not in (None, False, 0, '', '0', 'false', 'False'):
+                return True
+        return False
 
     @staticmethod
     def _itens_subdl(subdl, nome, tid, temp, ep):
@@ -1264,10 +1278,16 @@ class AbaLegendas(ttk.Frame if tk else object):
     def trabalho_baixar(self, cred, sel):
         cli = legendas_serie.Cliente(*cred)
         try:
+            baixados = set()                    # varias versoes do mesmo episodio gravam o mesmo .srt: baixa so a primeira
             for iid in sel:
                 if self.parar:
                     break
                 L = self.linhas[iid]
+                chave_ep = (L['serie'].lower(), L['temporada'], L['episodio'])
+                if chave_ep in baixados:
+                    self.fila.put(('sit', iid, 'ignorada: outra versao deste episodio ja foi baixada (selecione so uma)', ''))
+                    continue
+                baixados.add(chave_ep)
                 if L['video']:
                     destino = os.path.splitext(L['video'])[0] + '.srt'
                 else:       # sem video: salva na pasta da serie com o nome padrao; o video, ao chegar, cai junto
