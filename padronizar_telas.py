@@ -448,6 +448,40 @@ class AbaConfig(_Aba):
         self.recarregar()
         self.msg('Banco compactado.')
 
+    def exportar(self):
+        db = self.db
+        destino = filedialog.asksaveasfilename(
+            title='Exportar dados', defaultextension='.db', initialfile=f'padronizar_{datetime.now():%Y%m%d}.db',
+            initialdir=os.path.dirname(db), filetypes=[('Banco do Padronizar', '*.db'), ('Todos', '*.*')])
+        if not destino:
+            return
+        try:
+            pdb.copiar_banco(db, destino)
+        except Exception as e:
+            messagebox.showerror('Exportar dados', str(e))
+            return
+        self.msg(f'Dados exportados para {destino}. Leve o arquivo ao outro PC e use "Importar dados".')
+
+    def importar(self):
+        db = self.db
+        origem = filedialog.askopenfilename(
+            title='Importar dados de outro banco', initialdir=os.path.dirname(db),
+            filetypes=[('Banco do Padronizar', '*.db'), ('Todos', '*.*')])
+        if not origem:
+            return
+        if not messagebox.askyesno('Importar dados', f'Juntar os dados de\n{origem}\nao banco atual?\n\n'
+                                   'Nada do atual e apagado e uma copia do banco atual e guardada antes.'):
+            return
+        try:
+            res = pdb.importar_banco(db, origem)
+        except Exception as e:
+            messagebox.showerror('Importar dados', str(e))
+            return
+        novos = ', '.join(f'{k} {v}' for k, v in res.items() if v) or 'nada novo (os dados ja estavam aqui)'
+        self.recarregar()
+        self.msg(f'Importado: {novos}.')
+        self.depois_de_mudar()
+
 
 def _sim(valor, padrao=False):
     if valor is None:
@@ -571,41 +605,6 @@ class AbaAutomacoes(_Aba):
             self.msg('Defina TMDB_API_KEY no .env (chave gratis em themoviedb.org > Configuracoes > API).')
             return
         self._em_segundo_plano(lambda: ext.testar_tmdb(chave))
-
-
-    def exportar(self):
-        db = self.db
-        destino = filedialog.asksaveasfilename(
-            title='Exportar dados', defaultextension='.db', initialfile=f'padronizar_{datetime.now():%Y%m%d}.db',
-            initialdir=os.path.dirname(db), filetypes=[('Banco do Padronizar', '*.db'), ('Todos', '*.*')])
-        if not destino:
-            return
-        try:
-            pdb.copiar_banco(db, destino)
-        except Exception as e:
-            messagebox.showerror('Exportar dados', str(e))
-            return
-        self.msg(f'Dados exportados para {destino}. Leve o arquivo ao outro PC e use "Importar dados".')
-
-    def importar(self):
-        db = self.db
-        origem = filedialog.askopenfilename(
-            title='Importar dados de outro banco', initialdir=os.path.dirname(db),
-            filetypes=[('Banco do Padronizar', '*.db'), ('Todos', '*.*')])
-        if not origem:
-            return
-        if not messagebox.askyesno('Importar dados', f'Juntar os dados de\n{origem}\nao banco atual?\n\n'
-                                   'Nada do atual e apagado e uma copia do banco atual e guardada antes.'):
-            return
-        try:
-            res = pdb.importar_banco(db, origem)
-        except Exception as e:
-            messagebox.showerror('Importar dados', str(e))
-            return
-        novos = ', '.join(f'{k} {v}' for k, v in res.items() if v) or 'nada novo (os dados ja estavam aqui)'
-        self.recarregar()
-        self.msg(f'Importado: {novos}.')
-        self.depois_de_mudar()
 
 
 class AbaBackups(_Aba):
