@@ -53,11 +53,18 @@ Telas para cuidar dos dados sem editar texto (cada alteração guarda o estado a
 | Padrão de nome | exceções (nome automático → nome correto) e um **testador**: cole um nome de arquivo e veja o nome final e a pasta de destino |
 | Últimos vistos | último episódio visto de cada série (temporada e episódio); **Adicionar séries dos grupos** |
 | Assistidos | histórico de tudo que foi marcado como Assistida, com busca, resumo por série e **Remover do histórico** (corrige o "último visto") |
-| Configuração | segundos para considerar o arquivo pronto, pasta por série; informações do banco, **Fazer cópia do banco** (em `_Organizador\backups`) e **Compactar banco** |
+| Configuração | segundos para considerar o arquivo pronto, pasta por série; informações do banco, **Fazer cópia do banco** (em `_Organizador\backups`), **Compactar banco**, **Exportar dados** e **Importar dados de outro banco** (junta, sem apagar) |
 | Automações | legendas automáticas (intervalo, nova tentativa), avisar o Jellyfin, baixa automática pelo Jellyfin, intervalo do calendário; mostra quais chaves do `.env` estão preenchidas e testa Jellyfin e TMDB |
 | Backups | textos anteriores de grupos/exceções/últimos vistos: **Ver texto** e **Restaurar** |
 
 Código das telas: `padronizar_telas.py` (fica ao lado do programa).
+
+## Usar os dados em dois computadores (casa e trabalho)
+
+O banco (`padronizar.db`) é um arquivo local de cada computador. Duas formas de ter os mesmos dados:
+
+1. **Exportar / Importar** (Manutenção > Configuração): em um PC, **Exportar dados** gera um `.db`; no outro, **Importar dados de outro banco**. Importar **junta** sem apagar nada: entram grupos, exceções, séries com status/nota, assistidos e estado das legendas que faltam; em *últimos vistos* vale o episódio mais adiante; o calendário fica com o mais recente. Não entram a configuração, o histórico de renomeações (são arquivos do outro PC) e os backups. Antes de importar, o programa guarda `_Organizador\backups\antes_importar_<data>.db`. Pode importar de novo sem duplicar.
+2. **Um banco só**: copie o `padronizar.db` para uma pasta sincronizada (Meu Drive) e, nos dois PCs, coloque `ORGANIZADOR_PASTA=<essa pasta>` no `.env`. Não abra o programa nos dois PCs ao mesmo tempo.
 
 ## Chaves no `.env` (nada fica fixo no código)
 
@@ -162,8 +169,8 @@ Séries com status diferente de "acompanhando" não entram na busca. O último v
 
 - Pasta: `padronizar-series`
 - Repositorio: falecompj/projetos-padronizar-series
-- Arquivos versionados: 85
-- Por tipo: .bak (65), .py (9), .ps1 (4), .ico (2), .spec (2), .gitignore (1), .md (1), .txt (1)
+- Arquivos versionados: 88
+- Por tipo: .bak (68), .py (9), .ps1 (4), .ico (2), .spec (2), .gitignore (1), .md (1), .txt (1)
 
 ### Arquivos na raiz da pasta
 
@@ -184,5 +191,5 @@ Séries com status diferente de "acompanhando" não entram na busca. O último v
 
 ### Subpastas
 
-- `backups/` (69 arquivo(s))
+- `backups/` (72 arquivo(s))
 <!-- AUTO:FIM -->

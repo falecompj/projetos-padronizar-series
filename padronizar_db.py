@@ -541,3 +541,98 @@ def episodios_assistidos(banco):
         return [(r['serie'], r['temporada'], r['episodio'], r['d']) for r in c.execute(
             'SELECT serie, temporada, episodio, MIN(data) AS d FROM assistidas WHERE temporada IS NOT NULL '
             'GROUP BY serie, temporada, episodio')]
+
+
+# ------------------------------------------------------------------ juntar dados de outro banco (casa <-> trabalho)
+def _se(valor):
+    m = re.search(r'[sS](\d{1,2})[eE](\d{1,3})', valor or '')
+    return (int(m.group(1)), int(m.group(2))) if m else (0, 0)
+
+
+def _limpa_se(valor):
+    """'S05E06   (comentario)' -> 'S05E06'."""
+    m = re.search(r'[sS](\d{1,2})[eE](\d{1,3})', valor or '')
+    return f'S{int(m.group(1)):02d}E{int(m.group(2)):02d}' if m else valor
+
+
+def importar_banco(banco, origem):
+    """Junta os dados de outro padronizar.db (ex.: o de casa) ao banco atual, SEM apagar nada do atual.
+    Antes grava uma copia do banco atual em backups\\antes_importar_<data>.db. Devolve {assunto: quantidade}.
+    Regras: grupos/excecoes/series_info = entram so as que faltam (grupo pendente vira ativo se o outro tiver);
+    ultimos_vistos = fica o episodio mais adiante; assistidas = entram as que faltam; legendas_estado = so as novas;
+    calendario = o mais recente. Nao entram: config, renomeacoes (referem-se aos arquivos do outro PC), backups_texto
+    e legenda_auto."""
+    if os.path.abspath(origem) == os.path.abspath(banco):
+        raise ValueError('O arquivo escolhido e o proprio banco atual.')
+    if not os.path.isfile(origem):
+        raise ValueError('Arquivo nao encontrado.')
+    try:
+        t = sqlite3.connect(origem)
+        try:
+            tabelas = {r[0] for r in t.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        finally:
+            t.close()
+    except sqlite3.DatabaseError:
+        raise ValueError('O arquivo escolhido nao e um banco SQLite.')
+    if not {'grupos', 'assistidas'} <= tabelas:
+        raise ValueError('O arquivo escolhido nao parece ser um banco do Padronizar series.')
+    copiar_banco(banco, os.path.join(os.path.dirname(os.path.abspath(banco)), 'backups',
+                                     f'antes_importar_{datetime.now():%Y%m%d_%H%M%S}.db'))
+    res = {}
+    c = sqlite3.connect(banco, timeout=15)
+    c.row_factory = sqlite3.Row
+    try:
+        c.execute('ATTACH DATABASE ? AS o', (origem,))
+        c.execute('BEGIN')
+
+        def tem(nome):
+            return nome in tabelas
+
+        if tem('grupos'):
+            n = c.execute('INSERT INTO grupos (chave, serie, valor, ativo) SELECT chave, serie, valor, ativo FROM o.grupos '
+                          'WHERE chave NOT IN (SELECT chave FROM main.grupos)').rowcount
+            n += c.execute('UPDATE main.grupos SET valor = (SELECT x.valor FROM o.grupos x WHERE x.chave = main.grupos.chave), '
+                           'ativo = 1 WHERE ativo = 0 AND EXISTS (SELECT 1 FROM o.grupos x WHERE x.chave = main.grupos.chave '
+                           'AND x.ativo = 1)').rowcount
+            res['grupos'] = n
+        if tem('excecoes'):
+            res['excecoes'] = c.execute('INSERT INTO excecoes (chave, serie, valor, ativo) SELECT chave, serie, valor, ativo '
+                                        'FROM o.excecoes WHERE chave NOT IN (SELECT chave FROM main.excecoes)').rowcount
+        if tem('ultimos_vistos'):
+            n = 0
+            locais = {r['chave']: r for r in c.execute('SELECT chave, valor, ativo FROM main.ultimos_vistos')}
+            for r in c.execute('SELECT chave, serie, valor, ativo FROM o.ultimos_vistos').fetchall():
+                loc = locais.get(r['chave'])
+                if loc is None:
+                    c.execute('INSERT INTO ultimos_vistos (chave, serie, valor, ativo) VALUES (?,?,?,?)',
+                              (r['chave'], r['serie'], _limpa_se(r['valor']), r['ativo']))
+                    n += 1
+                elif r['ativo'] and (not loc['ativo'] or _se(r['valor']) > _se(loc['valor'])):
+                    c.execute('UPDATE ultimos_vistos SET valor = ?, ativo = 1 WHERE chave = ?', (_limpa_se(r['valor']), r['chave']))
+                    n += 1
+            res['ultimos_vistos'] = n
+        if tem('assistidas'):
+            res['assistidas'] = c.execute(
+                'INSERT INTO assistidas (data, serie, temporada, episodio, arquivo, destino) '
+                'SELECT data, serie, temporada, episodio, arquivo, destino FROM o.assistidas x WHERE NOT EXISTS ('
+                'SELECT 1 FROM main.assistidas m WHERE m.data = x.data AND m.serie = x.serie AND m.temporada IS x.temporada '
+                'AND m.episodio IS x.episodio AND m.arquivo IS x.arquivo)').rowcount
+        if tem('legendas_estado'):
+            res['legendas_estado'] = c.execute('INSERT OR IGNORE INTO legendas_estado (chave, valor) '
+                                               'SELECT chave, valor FROM o.legendas_estado').rowcount
+        if tem('series_info'):
+            res['series_info'] = c.execute('INSERT OR IGNORE INTO series_info (chave, serie, status, nota, obs) '
+                                           'SELECT chave, serie, status, nota, obs FROM o.series_info').rowcount
+        if tem('calendario'):
+            res['calendario'] = c.execute(
+                'INSERT OR REPLACE INTO calendario (chave, serie, tmdb, situacao, ult_data, ult_t, ult_e, prox_data, prox_t, '
+                'prox_e, atualizado_em) SELECT chave, serie, tmdb, situacao, ult_data, ult_t, ult_e, prox_data, prox_t, prox_e, '
+                'atualizado_em FROM o.calendario x WHERE NOT EXISTS (SELECT 1 FROM main.calendario m WHERE m.chave = x.chave '
+                'AND COALESCE(m.atualizado_em, \'\') >= COALESCE(x.atualizado_em, \'\'))').rowcount
+        c.commit()
+    except BaseException:
+        c.rollback()
+        raise
+    finally:
+        c.close()                                              # fechar tambem solta o banco de origem
+    return res
