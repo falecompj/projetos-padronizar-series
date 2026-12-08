@@ -269,6 +269,20 @@ def atualizar_calendario(banco, nomes, chave, estado, parar=None, progresso=None
     return ok, erros, novos
 
 
+def ultimo_lancado(c, hoje=None):
+    """(temporada, episodio) do ultimo episodio JA LANCADO segundo o calendario (TMDB); None se nao ha calendario.
+    Se a data do "proximo" ja passou (calendario velho), o proximo conta como lancado."""
+    if not c or c.get('ult_t') is None or c.get('ult_e') is None:
+        return None
+    hoje = hoje or date.today()
+    lim = (c['ult_t'], c['ult_e'])
+    if c.get('prox_t') is not None and c.get('prox_e') is not None and c.get('prox_data'):
+        d = _data(c['prox_data'])
+        if d and d <= hoje:
+            lim = max(lim, (c['prox_t'], c['prox_e']))
+    return lim
+
+
 def calendario_velho(cal, horas):
     """True se nao ha calendario ou o mais antigo passou de `horas`."""
     if not cal:

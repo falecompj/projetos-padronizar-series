@@ -1163,6 +1163,12 @@ class AbaLegendas(ttk.Frame if tk else object):
         subdl = ext.subdl_cfg(env_dicts(self.app.pasta)) if ext else None
         por_ep = {(e['serie'].lower(), e['temporada'], e['episodio']): e for e in eps}
         videos = ('.mkv', '.mp4', '.avi')
+        db = banco(self.app.pasta)
+        chave_tmdb = ext.tmdb_chave(env_dicts(self.app.pasta)) if ext else ''
+        try:
+            calendario = pdb.ler_calendario(db)
+        except Exception:
+            calendario = {}
         try:
             for n, (nome, grupo) in enumerate(series, 1):
                 if self.parar:
@@ -1182,8 +1188,22 @@ class AbaLegendas(ttk.Frame if tk else object):
                     est['tmdb'] = tid
                     achou, consultas, voltas = 0, 0, 0
                     temp, ep, saltou = ult['s'], ult['e'] + 1, False
+                    lim = ext.ultimo_lancado(calendario.get(nome.lower())) if ext else None
+                    renovou, ainda_nao = False, None
                     while consultas < self.MAX_CONSULTAS and voltas < 40 and not self.parar:
                         voltas += 1
+                        if lim is not None and (temp, ep) > lim:       # episodio que ainda vai ser lancado: nao busca
+                            if not renovou and chave_tmdb:             # calendario pode estar velho: confere 1 vez no TMDB
+                                renovou = True
+                                try:
+                                    info = ext.tmdb_info(tid, chave_tmdb)
+                                    pdb.gravar_calendario(db, nome, tid, info['situacao'], info['ult'], info['prox'])
+                                    lim = ext.ultimo_lancado(pdb.ler_calendario(db).get(nome.lower())) or lim
+                                except Exception:
+                                    pass
+                            if (temp, ep) > lim:
+                                ainda_nao = (temp, ep)
+                                break
                         ex = por_ep.get((nome.lower(), temp, ep))
                         video = next((a for a in (ex['arquivos'] if ex else [])
                                       if os.path.splitext(a)[1].lower() in videos), None)
@@ -1216,9 +1236,10 @@ class AbaLegendas(ttk.Frame if tk else object):
                             break
                         else:                               # fim da temporada? tenta o episodio 1 da proxima
                             temp, ep, saltou = temp + 1, 1, True
+                    resto = f' - {ext.se_txt(*ainda_nao)} ainda nao foi lancado' if ainda_nao else ''
                     self.fila.put(('resumo', nome, grupo,
-                                   f'{achou} legenda(s) encontrada(s) - {rotulo}' if achou
-                                   else f'nada novo depois do ultimo visto - {rotulo}', 'ok' if achou else ''))
+                                   f'{achou} legenda(s) encontrada(s) - {rotulo}{resto}' if achou
+                                   else f'nada novo depois do ultimo visto - {rotulo}{resto}', 'ok' if achou else ''))
                 except legendas_serie.LegendasErro as ex:
                     self._log_erro(nome, traceback.format_exc())
                     self.fila.put(('resumo', nome, grupo, f'erro: {ex}', 'erro'))

@@ -162,15 +162,15 @@ Séries com status diferente de "acompanhando" não entram na busca. O último v
 
 **Ajustar sincronia...** escolhe um `.srt` e soma/subtrai segundos de todas as falas (a cópia original vai para `_Organizador\backups_legendas`).
 
-*Buscar legendas dos proximos episodios* lista cada legenda encontrada (serie, episodio, versao, situacao: video SEM legenda / sem o video ainda). Selecione e use *Baixar selecionadas*: grava a `.srt` ao lado do video (a antiga, se existir, vai para `_Organizador\backups_legendas`); sem o video, nada e baixado. Requer `LEGENDAS_EMAIL` e `LEGENDAS_SENHA` no `.env` (o mesmo de `C:\Projetos\.env`). Usa so a biblioteca padrao (`legendas_serie.py`). Limite da API: busca 30/min (o programa espera ~2 s entre consultas); erros ficam em `_Organizador\legendas_erros.log`.
+*Buscar legendas dos proximos episodios* lista cada legenda encontrada (serie, episodio, versao, situacao: video SEM legenda / sem o video ainda). Selecione e use *Baixar selecionadas*: grava a `.srt` ao lado do video (a antiga, se existir, vai para `_Organizador\backups_legendas`); sem o video, nada e baixado. Episódios que **ainda vão ser lançados** não são buscados: o programa usa o calendário do TMDB (e o reconsulta uma vez se estiver velho); a linha da série mostra "SxxEyy ainda não foi lançado". Sem `TMDB_API_KEY` ou sem calendário da série, busca como antes. Requer `LEGENDAS_EMAIL` e `LEGENDAS_SENHA` no `.env` (o mesmo de `C:\Projetos\.env`). Usa so a biblioteca padrao (`legendas_serie.py`). Limite da API: busca 30/min (o programa espera ~2 s entre consultas); erros ficam em `_Organizador\legendas_erros.log`.
 
 <!-- AUTO:INICIO (gerado por atualizar_git.ps1 - nao edite entre os marcadores) -->
 ## Estrutura do repositorio (gerada automaticamente)
 
 - Pasta: `padronizar-series`
 - Repositorio: falecompj/projetos-padronizar-series
-- Arquivos versionados: 88
-- Por tipo: .bak (68), .py (9), .ps1 (4), .ico (2), .spec (2), .gitignore (1), .md (1), .txt (1)
+- Arquivos versionados: 91
+- Por tipo: .bak (71), .py (9), .ps1 (4), .ico (2), .spec (2), .gitignore (1), .md (1), .txt (1)
 
 ### Arquivos na raiz da pasta
 
@@ -191,5 +191,5 @@ Séries com status diferente de "acompanhando" não entram na busca. O último v
 
 ### Subpastas
 
-- `backups/` (72 arquivo(s))
+- `backups/` (75 arquivo(s))
 <!-- AUTO:FIM -->
