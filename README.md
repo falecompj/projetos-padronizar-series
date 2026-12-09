@@ -169,8 +169,8 @@ Séries com status diferente de "acompanhando" não entram na busca. O último v
 
 - Pasta: `padronizar-series`
 - Repositorio: falecompj/projetos-padronizar-series
-- Arquivos versionados: 92
-- Por tipo: .bak (72), .py (9), .ps1 (4), .ico (2), .spec (2), .gitignore (1), .md (1), .txt (1)
+- Arquivos versionados: 96
+- Por tipo: .bak (76), .py (9), .ps1 (4), .ico (2), .spec (2), .gitignore (1), .md (1), .txt (1)
 
 ### Arquivos na raiz da pasta
 
@@ -191,5 +191,23 @@ Séries com status diferente de "acompanhando" não entram na busca. O último v
 
 ### Subpastas
 
-- `backups/` (76 arquivo(s))
+- `backups/` (80 arquivo(s))
 <!-- AUTO:FIM -->
+
+## Jellyfin na aba "Para assistir"
+
+O programa guarda no banco uma copia do que o Jellyfin sabe (tabelas `jf_*`; e so cache, nao entra no "Importar dados").
+Atualiza sozinha a cada 10 minutos ao abrir/atualizar a aba, e sempre que voce clica em "Sincronizar com o Jellyfin".
+Precisa de `JELLYFIN_URL`, `JELLYFIN_API_KEY` e `JELLYFIN_USUARIO` no `.env`.
+
+Em cada cartao:
+- **Poster** da serie (baixado uma vez para `_Organizador\posters`; so PNG, que o Tkinter le sem biblioteca extra).
+- **Coracao** antes do nome = favorita no Jellyfin; ano, situacao (em exibicao/encerrada) e nota.
+- **Parou em N min de M** = episodio comecado e nao terminado; marque "So em andamento" para listar so esses.
+- **visto Nx** = o Jellyfin contou mais de uma reproducao.
+- **! Jellyfin ainda nao indexou este episodio** = o arquivo esta na pasta e o Jellyfin nao o conhece (rode a atualizacao da biblioteca).
+- **Jellyfin: legenda pt...** / **nao encontrada** = as faixas de legenda que o Jellyfin enxerga.
+- No "PROXIMO A ASSISTIR": **Proximo a sair: S05E07 em 20/12**. Essas estreias tambem completam o calendario (TMDB) das series que nao tem "proximo" la.
+
+Em "Assistidos", episodios marcados pela sincronizacao ganham a **data real** em que foram vistos (a do Jellyfin); as linhas antigas com data
+posterior a real tambem sao corrigidas. Durante a varredura da biblioteca a barra de mensagem mostra "Jellyfin atualizando a biblioteca: N%".

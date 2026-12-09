@@ -79,6 +79,13 @@ CREATE TABLE IF NOT EXISTS calendario (chave TEXT PRIMARY KEY, serie TEXT NOT NU
                                        prox_data TEXT, prox_t INTEGER, prox_e INTEGER, atualizado_em TEXT);
 CREATE TABLE IF NOT EXISTS legenda_auto (chave TEXT PRIMARY KEY, serie TEXT NOT NULL, temporada INTEGER, episodio INTEGER,
                                          tentativas INTEGER NOT NULL DEFAULT 0, ultima TEXT, resultado TEXT);
+CREATE TABLE IF NOT EXISTS jf_series (chave TEXT PRIMARY KEY, serie TEXT NOT NULL, jf_id TEXT, favorita INTEGER NOT NULL DEFAULT 0,
+                                      situacao TEXT, ano INTEGER, nota REAL, generos TEXT, poster_tag TEXT, atualizado_em TEXT);
+CREATE TABLE IF NOT EXISTS jf_episodios (chave TEXT PRIMARY KEY, serie TEXT NOT NULL, temporada INTEGER, episodio INTEGER,
+                                         jf_id TEXT, visto INTEGER NOT NULL DEFAULT 0, plays INTEGER NOT NULL DEFAULT 0,
+                                         ultima_reproducao TEXT, posicao_seg INTEGER NOT NULL DEFAULT 0, duracao_seg INTEGER NOT NULL DEFAULT 0,
+                                         estreia TEXT, legendas TEXT, arquivo TEXT);
+CREATE TABLE IF NOT EXISTS jf_proximos (chave TEXT PRIMARY KEY, serie TEXT NOT NULL, temporada INTEGER, episodio INTEGER, estreia TEXT);
 CREATE INDEX IF NOT EXISTS ix_assistidas_serie ON assistidas (serie);
 CREATE INDEX IF NOT EXISTS ix_renomeacoes_desfeito ON renomeacoes (desfeito_em);
 """
@@ -345,11 +352,12 @@ def marcar_desfeitas(banco, ids):
 
 
 # ------------------------------------------------------------------ assistidas
-def registrar_assistidas(banco, serie, temporada, episodio, itens):
-    """itens = [(arquivo_relativo, destino)]"""
+def registrar_assistidas(banco, serie, temporada, episodio, itens, data=None):
+    """itens = [(arquivo_relativo, destino)]. data = quando o episodio foi visto de verdade (padrao: agora)."""
+    quando = data or agora()
     with conexao(banco) as c:
         c.executemany('INSERT INTO assistidas (data, serie, temporada, episodio, arquivo, destino) VALUES (?,?,?,?,?,?)',
-                      [(agora(), serie, temporada, episodio, a, d) for a, d in itens])
+                      [(quando, serie, temporada, episodio, a, d) for a, d in itens])
 
 
 def assistidas(banco):
@@ -478,7 +486,7 @@ def info_banco(banco):
     with conexao(banco) as c:
         n = {t: c.execute(f'SELECT COUNT(*) FROM {t}').fetchone()[0] for t in
              ('config', 'grupos', 'excecoes', 'ultimos_vistos', 'renomeacoes', 'assistidas', 'legendas_estado', 'backups_texto',
-              'series_info', 'calendario', 'legenda_auto')}
+              'series_info', 'calendario', 'legenda_auto', 'jf_series', 'jf_episodios')}
         m = c.execute("SELECT valor FROM meta WHERE chave = 'migrado_arquivos'").fetchone()
     return {'tamanho': os.path.getsize(banco) if os.path.exists(banco) else 0, 'linhas': n, 'migrado_em': m['valor'] if m else ''}
 
@@ -532,6 +540,58 @@ def gravar_legenda_auto(banco, serie, temporada, episodio, resultado):
         r = c.execute('SELECT tentativas FROM legenda_auto WHERE chave = ?', (chave,)).fetchone()
         c.execute('INSERT OR REPLACE INTO legenda_auto (chave, serie, temporada, episodio, tentativas, ultima, resultado) '
                   'VALUES (?,?,?,?,?,?,?)', (chave, serie, temporada, episodio, (r['tentativas'] if r else 0) + 1, agora(), resultado))
+
+
+# ------------------------------------------------------------------ copia local do que o Jellyfin sabe (cache; nao entra no "Importar")
+def gravar_jf(banco, series, episodios, proximos):
+    """Troca o cache inteiro. series/episodios/proximos = listas de dict (ver padronizar_extras.jellyfin_snapshot)."""
+    with conexao(banco) as c:
+        c.execute('DELETE FROM jf_series')
+        c.execute('DELETE FROM jf_episodios')
+        c.execute('DELETE FROM jf_proximos')
+        c.executemany('INSERT OR REPLACE INTO jf_series VALUES (?,?,?,?,?,?,?,?,?,?)',
+                      [(s['serie'].lower(), s['serie'], s.get('id'), 1 if s.get('favorita') else 0, s.get('situacao') or '',
+                        s.get('ano'), s.get('nota'), s.get('generos') or '', s.get('poster_tag') or '', agora()) for s in series])
+        c.executemany('INSERT OR REPLACE INTO jf_episodios VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                      [(f"{e['serie'].lower()}|{e['temporada']}|{e['episodio']}", e['serie'], e['temporada'], e['episodio'], e.get('id'),
+                        1 if e.get('visto') else 0, e.get('plays') or 0, e.get('ultima') or '', e.get('posicao') or 0,
+                        e.get('duracao') or 0, e.get('estreia') or '', e.get('legendas') or '', e.get('arquivo') or '') for e in episodios])
+        c.executemany('INSERT OR REPLACE INTO jf_proximos VALUES (?,?,?,?,?)',
+                      [(f"{p['serie'].lower()}|{p['temporada']}|{p['episodio']}", p['serie'], p['temporada'], p['episodio'],
+                        p.get('estreia') or '') for p in proximos])
+        c.execute("INSERT OR REPLACE INTO meta VALUES ('jf_atualizado', ?)", (agora(),))
+
+
+def jf_atualizado_em(banco):
+    with conexao(banco) as c:
+        r = c.execute("SELECT valor FROM meta WHERE chave = 'jf_atualizado'").fetchone()
+    return r['valor'] if r else ''
+
+
+def ler_jf_series(banco):
+    with conexao(banco) as c:
+        return {r['chave']: dict(r) for r in c.execute('SELECT * FROM jf_series')}
+
+
+def ler_jf_episodios(banco):
+    with conexao(banco) as c:
+        return {r['chave']: dict(r) for r in c.execute('SELECT * FROM jf_episodios')}
+
+
+def ler_jf_proximos(banco):
+    with conexao(banco) as c:
+        return [dict(r) for r in c.execute('SELECT * FROM jf_proximos ORDER BY estreia, serie')]
+
+
+def corrigir_datas_assistidas(banco, datas):
+    """datas = {(serie em minusculas, temporada, episodio): 'AAAA-MM-DDTHH:MM:SS' real}. So troca quando a data gravada e POSTERIOR
+    a real (a gravada e a do dia em que o episodio foi marcado aqui). Devolve quantas linhas mudaram."""
+    n = 0
+    with conexao(banco) as c:
+        for (serie, t, e), real in datas.items():
+            n += c.execute('UPDATE assistidas SET data = ? WHERE lower(serie) = ? AND temporada = ? AND episodio = ? AND data > ?',
+                           (real, serie, t, e, real)).rowcount
+    return n
 
 
 # ------------------------------------------------------------------ estatisticas

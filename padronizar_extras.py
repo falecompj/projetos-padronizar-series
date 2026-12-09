@@ -24,7 +24,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections import Counter
-from datetime import datetime, date, timedelta
+from datetime import datetime, date, timedelta, timezone
 
 import padronizar_db as pdb
 
@@ -359,6 +359,162 @@ def jellyfin_vistos(cfg):
     if cfg['esposa']:
         res['esposa'] = _vistos_de(cfg, cfg['esposa'])
     return res
+
+
+# ---- Jellyfin: tudo o que ele sabe sobre as series (copia guardada no banco; a tela le de la)
+def _uid(cfg, nome_usuario):
+    for i, n in jellyfin_usuarios(cfg):
+        if n.lower() == nome_usuario.lower():
+            return i
+    raise ErroExterno(f'usuario "{nome_usuario}" nao existe no Jellyfin')
+
+
+def _data_local(iso):
+    """'2026-12-08T22:10:00.0000000Z' (UTC) -> '2026-12-08T19:10:00' (hora deste computador). '' se invalida."""
+    m = re.match(r'(\d{4}-\d\d-\d\d)T(\d\d:\d\d:\d\d)', iso or '')
+    if not m:
+        return ''
+    try:
+        dt = datetime.strptime(f'{m.group(1)}T{m.group(2)}', '%Y-%m-%dT%H:%M:%S')
+    except ValueError:
+        return ''
+    if (iso or '').endswith('Z') or '+' in iso[10:] or '-' in iso[10:]:
+        dt = dt.replace(tzinfo=timezone.utc).astimezone().replace(tzinfo=None)
+    return dt.strftime('%Y-%m-%dT%H:%M:%S')
+
+
+def jellyfin_snapshot(cfg):
+    """O que o Jellyfin sabe do usuario JELLYFIN_USUARIO. Devolve dict:
+    series   [{serie, id, favorita, situacao, ano, nota, generos, poster_tag}]
+    episodios [{serie, temporada, episodio, id, visto, plays, ultima (data local), posicao (s), duracao (s), estreia, legendas, arquivo}]
+    proximos [{serie, temporada, episodio, estreia}]   (episodios que ainda vao estrear)
+    scan     texto sobre a atualizacao da biblioteca ('' se parada)"""
+    if not cfg.get('usuario'):
+        raise ErroExterno('defina JELLYFIN_USUARIO no .env')
+    uid = _uid(cfg, cfg['usuario'])
+    series, episodios, proximos = [], [], []
+    d = _jf(cfg, 'GET', f'/Users/{uid}/Items', Recursive='true', IncludeItemTypes='Series',
+            Fields='Genres,CommunityRating,ProductionYear,Status', EnableTotalRecordCount='false', Limit=5000) or {}
+    for it in d.get('Items') or []:
+        ud = it.get('UserData') or {}
+        series.append({'serie': it.get('Name') or '', 'id': it.get('Id'), 'favorita': bool(ud.get('IsFavorite')),
+                       'situacao': it.get('Status') or '', 'ano': it.get('ProductionYear'), 'nota': it.get('CommunityRating'),
+                       'generos': ', '.join(it.get('Genres') or []), 'poster_tag': (it.get('ImageTags') or {}).get('Primary') or ''})
+    d = _jf(cfg, 'GET', f'/Users/{uid}/Items', Recursive='true', IncludeItemTypes='Episode',
+            Fields='Path,PremiereDate,MediaStreams', EnableTotalRecordCount='false', Limit=20000) or {}
+    for it in d.get('Items') or []:
+        if not it.get('SeriesName') or it.get('ParentIndexNumber') is None or it.get('IndexNumber') is None:
+            continue
+        ud = it.get('UserData') or {}
+        legs = []
+        for st in it.get('MediaStreams') or []:
+            if st.get('Type') == 'Subtitle':
+                legs.append((st.get('Language') or '?') + (' (externa)' if st.get('IsExternal') else ''))
+        episodios.append({
+            'serie': it['SeriesName'], 'temporada': int(it['ParentIndexNumber']), 'episodio': int(it['IndexNumber']),
+            'id': it.get('Id'), 'visto': bool(ud.get('Played')), 'plays': int(ud.get('PlayCount') or 0),
+            'ultima': _data_local(ud.get('LastPlayedDate')), 'posicao': int((ud.get('PlaybackPositionTicks') or 0) // 10_000_000),
+            'duracao': int((it.get('RunTimeTicks') or 0) // 10_000_000), 'estreia': (it.get('PremiereDate') or '')[:10],
+            'legendas': ', '.join(legs), 'arquivo': re.split(r'[\\/]', it.get('Path') or '')[-1]})
+    try:
+        d = _jf(cfg, 'GET', '/Shows/Upcoming', userId=uid, Limit=300, Fields='PremiereDate') or {}
+        for it in d.get('Items') or []:
+            if it.get('SeriesName') and it.get('ParentIndexNumber') is not None and it.get('IndexNumber') is not None:
+                proximos.append({'serie': it['SeriesName'], 'temporada': int(it['ParentIndexNumber']),
+                                 'episodio': int(it['IndexNumber']), 'estreia': (it.get('PremiereDate') or '')[:10]})
+    except ErroExterno:
+        pass                                                   # versao antiga sem /Shows/Upcoming: segue sem
+    return {'series': series, 'episodios': episodios, 'proximos': proximos, 'scan': jellyfin_scan(cfg)}
+
+
+def jellyfin_scan(cfg):
+    """'Atualizando a biblioteca: 45%' enquanto o Jellyfin varre a biblioteca; '' se esta parado ou nao deu para saber."""
+    try:
+        for t in _jf(cfg, 'GET', '/ScheduledTasks') or []:
+            if t.get('Key') == 'RefreshLibrary' and t.get('State') == 'Running':
+                pct = t.get('CurrentProgressPercentage')
+                return 'Jellyfin atualizando a biblioteca' + (f': {pct:.0f}%' if isinstance(pct, (int, float)) else '')
+    except ErroExterno:
+        pass
+    return ''
+
+
+def jellyfin_posters(cfg, series, pasta_cache, largura=110, altura=165):
+    """Baixa (uma vez) o poster de cada serie para pasta_cache. Devolve {serie em minusculas: caminho do .png}."""
+    os.makedirs(pasta_cache, exist_ok=True)
+    hdr = {'X-Emby-Token': cfg['chave']}
+    saida = {}
+    for s in series:
+        if not s.get('id') or not s.get('poster_tag'):
+            continue
+        arq = os.path.join(pasta_cache, f"{s['id']}_{s['poster_tag']}_{largura}.png")
+        if not os.path.exists(arq):
+            url = (f"{cfg['url']}/Items/{s['id']}/Images/Primary?" +
+                   urllib.parse.urlencode({'maxWidth': largura, 'maxHeight': altura, 'format': 'Png', 'tag': s['poster_tag']}))
+            try:
+                dados = _http_bytes(url, hdr, timeout=30)
+            except ErroExterno:
+                continue
+            if not dados.startswith(b'\x89PNG'):
+                continue                                       # o tkinter so le PNG/GIF; outra coisa nao serve
+            with open(arq + '.tmp', 'wb') as f:
+                f.write(dados)
+            os.replace(arq + '.tmp', arq)
+        saida[s['serie'].lower()] = arq
+    return saida
+
+
+def jf_detalhe_episodio(jf_ep):
+    """Texto curto para o cartao: em andamento / revisto / legenda. '' se nada a dizer. jf_ep = linha de jf_episodios."""
+    if not jf_ep:
+        return ''
+    partes = []
+    pos, dur = jf_ep.get('posicao_seg') or 0, jf_ep.get('duracao_seg') or 0
+    if pos > 30 and not jf_ep.get('visto'):
+        partes.append(f"Parou em {pos // 60} min" + (f" de {dur // 60}" if dur else ''))
+    if (jf_ep.get('plays') or 0) > 1:
+        partes.append(f"visto {jf_ep['plays']}x")
+    return '  ·  '.join(partes)
+
+
+def jf_nao_indexados(eps, jf_eps):
+    """Episodios da pasta (com video) que o Jellyfin ainda nao conhece. Vazio se o Jellyfin nao devolveu nada (cache vazio)."""
+    if not jf_eps:
+        return set()
+    nomes = {(v.get('arquivo') or '').lower() for v in jf_eps.values()}
+    saida = set()
+    for e in eps:
+        if not e.get('tem_video') or e.get('baixando'):
+            continue
+        videos = [os.path.basename(a).lower() for a in e['arquivos'] if os.path.splitext(a)[1].lower() in VIDEOS]
+        if f"{e['serie'].lower()}|{e['temporada']}|{e['episodio']}" in jf_eps or any(v in nomes for v in videos):
+            continue
+        saida.add((e['serie'].lower(), e['temporada'], e['episodio']))
+    return saida
+
+
+def datas_reais_vistos(jf_eps):
+    """{(serie minuscula, temporada, episodio): data real} dos episodios que o Jellyfin diz que foram vistos."""
+    return {(v['serie'].lower(), v['temporada'], v['episodio']): v['ultima_reproducao'] for v in jf_eps.values()
+            if v.get('visto') and v.get('ultima_reproducao')}
+
+
+def calendario_do_jellyfin(banco, proximos):
+    """Completa o calendario (TMDB) com as estreias que o Jellyfin conhece, so nas series SEM proximo episodio la.
+    Devolve quantas series foram completadas."""
+    cal, n = pdb.ler_calendario(banco), 0
+    primeiro = {}
+    for p in sorted(proximos, key=lambda x: (x['estreia'], x['temporada'], x['episodio'])):
+        primeiro.setdefault(p['serie'].lower(), p)
+    for chave, p in primeiro.items():
+        c = cal.get(chave) or {}
+        if c.get('prox_data') or not p['estreia']:
+            continue
+        ult = {'data': c.get('ult_data'), 't': c.get('ult_t'), 'e': c.get('ult_e')} if c else None
+        pdb.gravar_calendario(banco, p['serie'], c.get('tmdb'), c.get('situacao'), ult,
+                              {'data': p['estreia'], 't': p['temporada'], 'e': p['episodio']})
+        n += 1
+    return n
 
 
 def vistos_no_jellyfin(eps, vistos):

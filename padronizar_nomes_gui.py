@@ -568,9 +568,10 @@ def enviar_para_lixeira(caminho):
     return r == 0 and not op.fAnyOperationsAborted and not os.path.exists(caminho)
 
 
-def remover_episodio(pasta, ep, lixeira=True):
+def remover_episodio(pasta, ep, lixeira=True, data=None):
     """Remove o video e as legendas do episodio (Lixeira ou exclusao definitiva), grava na tabela assistidas
-    e apaga a pasta da serie se ficar vazia. Devolve (removidos, erros)."""
+    (com `data`, se o Jellyfin disse quando foi visto; senao, agora) e apaga a pasta da serie se ficar vazia.
+    Devolve (removidos, erros)."""
     removidos, erros = [], []
     for caminho in ep['arquivos']:
         try:
@@ -586,7 +587,7 @@ def remover_episodio(pasta, ep, lixeira=True):
         try:
             garantir_config(pasta)
             pdb.registrar_assistidas(banco(pasta), ep['serie'], ep['temporada'], ep['episodio'],
-                                     [(os.path.relpath(c, pasta), 'Lixeira' if lixeira else 'Excluido') for c in removidos])
+                                     [(os.path.relpath(c, pasta), 'Lixeira' if lixeira else 'Excluido') for c in removidos], data)
         except Exception:
             pass
         for c in removidos:                        # pasta da serie vazia some (a do grupo fica)
@@ -1378,12 +1379,18 @@ class AbaLegendas(ttk.Frame if tk else object):
 class Biblioteca(ttk.Frame if tk else object):
     """Aba 'Para assistir': um cartao por episodio (nome, temporada, episodio) com a opcao Assistida.
     Ao marcar, o video e a legenda sao removidos da pasta e a lista e atualizada."""
-    LARGURA = 220
+    LARGURA = 330
+    POSTER_L = 110                   # largura do poster (px); o arquivo em cache leva esse numero no nome
 
     def __init__(self, master, app):
         super().__init__(master)
         self.app = app
         self.eps = []
+        self.jf_series, self.jf_eps, self.jf_prox, self.jf_nao_idx = {}, {}, {}, set()
+        self.posters, self._imgs = {}, {}
+        self._jf_atu_ocupado = False
+        self._jf_atu_fila = queue.Queue()
+        self.var_andamento = tk.BooleanVar(value=False)
         self.colunas = 0
         self.var_busca = tk.StringVar()
         self.var_lixeira = tk.BooleanVar(value=True)
@@ -1400,6 +1407,8 @@ class Biblioteca(ttk.Frame if tk else object):
         ttk.Checkbutton(topo, text='Enviar para a Lixeira', variable=self.var_lixeira).pack(side='left', padx=(18, 0))
         ttk.Checkbutton(topo, text='Perguntar antes de apagar', variable=self.var_confirma).pack(side='left', padx=10)
         ttk.Button(topo, text='Sincronizar com o Jellyfin', command=self.sync_jellyfin).pack(side='left', padx=(10, 0))
+        ttk.Checkbutton(topo, text='So em andamento', variable=self.var_andamento,
+                        command=self.desenhar).pack(side='left', padx=(14, 0))
         self.proximos = {}
         self._jf_ocupado = False
         self._jf_fila = queue.Queue()
@@ -1445,8 +1454,81 @@ class Biblioteca(ttk.Frame if tk else object):
         except OSError as e:
             self.var_msg.set(f'Erro ao ler a pasta: {e}')
             return
+        self.carregar_jf()
         self.montar_abas_grupo()
         self.desenhar()
+        self.atualizar_jf()
+
+    # ---- o que o Jellyfin sabe (copia no banco; atualiza em segundo plano a cada 10 min)
+    def _pasta_posters(self):
+        return os.path.join(dir_cfg(self.app.pasta), 'posters')
+
+    def carregar_jf(self):
+        """Le do banco a ultima copia do Jellyfin (poster, favorita, em andamento, proximos...). Nao faz rede."""
+        try:
+            garantir_config(self.app.pasta)
+            db = banco(self.app.pasta)
+            self.jf_series, self.jf_eps = pdb.ler_jf_series(db), pdb.ler_jf_episodios(db)
+            prox = {}
+            for p in pdb.ler_jf_proximos(db):
+                prox.setdefault(p['serie'].lower(), p)
+            self.jf_prox = prox
+        except Exception:
+            self.jf_series, self.jf_eps, self.jf_prox = {}, {}, {}
+        self.posters = {}
+        for k, sr in self.jf_series.items():
+            if sr.get('jf_id') and sr.get('poster_tag'):
+                arq = os.path.join(self._pasta_posters(), f"{sr['jf_id']}_{sr['poster_tag']}_{self.POSTER_L}.png")
+                if os.path.exists(arq):
+                    self.posters[k] = arq
+        self.jf_nao_idx = ext.jf_nao_indexados(self.eps, self.jf_eps) if ext else set()
+
+    def _gravar_snapshot(self, cfg, com_posters):
+        """Busca no Jellyfin e grava no banco (roda em segundo plano). Devolve o texto sobre a varredura da biblioteca."""
+        snap = ext.jellyfin_snapshot(cfg)
+        db = banco(self.app.pasta)
+        pdb.gravar_jf(db, snap['series'], snap['episodios'], snap['proximos'])
+        ext.calendario_do_jellyfin(db, snap['proximos'])
+        pdb.corrigir_datas_assistidas(db, ext.datas_reais_vistos(pdb.ler_jf_episodios(db)))
+        if com_posters:
+            ext.jellyfin_posters(cfg, snap['series'], self._pasta_posters(), self.POSTER_L)
+        return snap['scan']
+
+    def atualizar_jf(self, forcar=False):
+        if ext is None or self._jf_atu_ocupado:
+            return
+        cfg = ext.jellyfin_cfg(env_dicts(self.app.pasta))
+        if not cfg or not cfg.get('usuario'):
+            return
+        if not forcar:
+            ult = pdb.jf_atualizado_em(banco(self.app.pasta))
+            try:
+                if ult and (datetime.now() - datetime.strptime(ult, '%Y-%m-%dT%H:%M:%S')).total_seconds() < 600:
+                    return
+            except ValueError:
+                pass
+        self._jf_atu_ocupado = True
+
+        def trabalho():
+            try:
+                self._jf_atu_fila.put(('ok', self._gravar_snapshot(cfg, True)))
+            except Exception as e:
+                self._jf_atu_fila.put(('erro', str(e)))
+        threading.Thread(target=trabalho, daemon=True).start()
+        self.after(400, self._esperar_atu_jf)
+
+    def _esperar_atu_jf(self):
+        try:
+            tipo, dado = self._jf_atu_fila.get_nowait()
+        except queue.Empty:
+            self.after(400, self._esperar_atu_jf)
+            return
+        self._jf_atu_ocupado = False
+        if tipo == 'ok':
+            self.carregar_jf()
+            self.desenhar()
+            if dado:
+                self.var_msg.set(dado + '.  ' + self.var_msg.get())
 
     def grupo_atual(self):
         """Grupo da aba selecionada (None = Todos)."""
@@ -1483,6 +1565,8 @@ class Biblioteca(ttk.Frame if tk else object):
         busca = self.var_busca.get().strip().lower()
         grupo = self.grupo_atual()
         lista = [e for e in self.eps if busca in e['serie'].lower() and (grupo is None or e['grupo'] == grupo)]
+        if self.var_andamento.get():
+            lista = [e for e in lista if self._em_andamento(e)]
         self.colunas = max(1, self.canvas.winfo_width() // (self.LARGURA + 12))
         for i in range(self.colunas):
             self.area.columnconfigure(i, weight=1, uniform='cartao')
@@ -1494,6 +1578,24 @@ class Biblioteca(ttk.Frame if tk else object):
                          + (f' em "{grupo}"' if grupo else '')
                          + f'.  Atualizado as {datetime.now():%H:%M:%S}.')
 
+    def _jf_ep(self, ep):
+        return self.jf_eps.get(f"{ep['serie'].lower()}|{ep['temporada']}|{ep['episodio']}")
+
+    def _em_andamento(self, ep):
+        j = self._jf_ep(ep)
+        return bool(j and (j.get('posicao_seg') or 0) > 30 and not j.get('visto'))
+
+    def _poster(self, serie):
+        arq = self.posters.get(serie.lower())
+        if not arq:
+            return None
+        if arq not in self._imgs:
+            try:
+                self._imgs[arq] = tk.PhotoImage(file=arq)
+            except tk.TclError:
+                return None
+        return self._imgs[arq]
+
     def quantitativos(self):
         """'Eu: N episodios (S series)  |  Eu e Esposa: ...' - de todos os episodios, sem considerar a busca."""
         cont = contar_por_grupo(self.eps)
@@ -1504,17 +1606,48 @@ class Biblioteca(ttk.Frame if tk else object):
     def cartao(self, ep):
         eh_proximo = self.proximos.get(ep['serie'].lower()) == (ep['temporada'], ep['episodio'])
         c = ttk.Frame(self.area, relief='solid', borderwidth=3 if eh_proximo else 1, padding=10)
-        ttk.Label(c, text=ep['serie'], font=('Segoe UI', 11, 'bold'), wraplength=self.LARGURA - 20,
-                  justify='left').pack(anchor='w')
-        ttk.Label(c, text=f"Temporada {ep['temporada']}  ·  Episodio {ep['episodio']}").pack(anchor='w', pady=(4, 8 if not eh_proximo else 2))
+        img = self._poster(ep['serie'])
+        txt_col = 0
+        if img is not None:
+            tk.Label(c, image=img, borderwidth=0).grid(row=0, column=0, sticky='n', padx=(0, 10))
+            txt_col = 1
+        corpo = ttk.Frame(c)
+        corpo.grid(row=0, column=txt_col, sticky='nw')
+        larg = self.LARGURA - 24 - (self.POSTER_L + 10 if img is not None else 0)
+        sr = self.jf_series.get(ep['serie'].lower()) or {}
+        titulo = ('\u2665 ' if sr.get('favorita') else '') + ep['serie']          # coracao = favorita no Jellyfin
+        ttk.Label(corpo, text=titulo, font=('Segoe UI', 11, 'bold'), wraplength=larg, justify='left').pack(anchor='w')
+        info = [x for x in (str(sr['ano']) if sr.get('ano') else '', {'Continuing': 'em exibicao', 'Ended': 'encerrada'}.get(sr.get('situacao') or '', ''),
+                            f"nota {sr['nota']:.1f}" if sr.get('nota') else '') if x]
+        if info:
+            ttk.Label(corpo, text='  ·  '.join(info), foreground='#555555', wraplength=larg).pack(anchor='w')
+        ttk.Label(corpo, text=f"Temporada {ep['temporada']}  ·  Episodio {ep['episodio']}").pack(anchor='w', pady=(4, 2))
         if eh_proximo:
-            ttk.Label(c, text='>> PROXIMO A ASSISTIR', foreground='#1d4ed8', font=('Segoe UI', 9, 'bold')).pack(anchor='w', pady=(0, 6))
+            ttk.Label(corpo, text='>> PROXIMO A ASSISTIR', foreground='#1d4ed8', font=('Segoe UI', 9, 'bold')).pack(anchor='w', pady=(0, 2))
+        j = self._jf_ep(ep)
+        det = ext.jf_detalhe_episodio(j) if ext else ''
+        if det:
+            ttk.Label(corpo, text=det, font=('Segoe UI', 9, 'bold'), wraplength=larg).pack(anchor='w')
+        if (ep['serie'].lower(), ep['temporada'], ep['episodio']) in self.jf_nao_idx:
+            ttk.Label(corpo, text='! Jellyfin ainda nao indexou este episodio', wraplength=larg).pack(anchor='w')
+        elif j is not None:
+            ttk.Label(corpo, text='Jellyfin: legenda ' + (j['legendas'] if j.get('legendas') else 'nao encontrada'),
+                      foreground='#555555', wraplength=larg).pack(anchor='w')
+        if eh_proximo:
+            pr = self.jf_prox.get(ep['serie'].lower())
+            if pr and pr.get('estreia'):
+                try:
+                    dt = datetime.strptime(pr['estreia'], '%Y-%m-%d').strftime('%d/%m')
+                except ValueError:
+                    dt = pr['estreia']
+                ttk.Label(corpo, text=f"Proximo a sair: {ext.se_txt(pr['temporada'], pr['episodio'])} em {dt}",
+                          foreground='#555555', wraplength=larg).pack(anchor='w')
         var = tk.BooleanVar(value=False)
         txt = 'Assistida' if not ep['baixando'] else f"Baixando ({ep['baixando']})"
-        cb = ttk.Checkbutton(c, text=txt, variable=var, command=lambda: self.marcar(ep, var))
+        cb = ttk.Checkbutton(corpo, text=txt, variable=var, command=lambda: self.marcar(ep, var))
         if ep['baixando']:
             cb.state(['disabled'])
-        cb.pack(anchor='w')
+        cb.pack(anchor='w', pady=(6, 0))
         return c
 
     def marcar(self, ep, var):
@@ -1558,7 +1691,12 @@ class Biblioteca(ttk.Frame if tk else object):
 
     def _trabalho_jf(self, cfg):
         try:
-            self._jf_fila.put(('ok', ext.jellyfin_vistos(cfg)))
+            vistos = ext.jellyfin_vistos(cfg)
+            try:
+                self._gravar_snapshot(cfg, False)       # datas reais, em andamento etc. (nao trava a sincronizacao)
+            except Exception:
+                pass
+            self._jf_fila.put(('ok', vistos))
         except Exception as e:
             self._jf_fila.put(('erro', str(e)))
 
@@ -1593,8 +1731,13 @@ class Biblioteca(ttk.Frame if tk else object):
                 self.var_msg.set('Sincronizacao cancelada.')
                 return
         feitos, erros = 0, []
+        try:
+            datas = ext.datas_reais_vistos(pdb.ler_jf_episodios(banco(self.app.pasta)))
+        except Exception:
+            datas = {}
         for ep in lista:
-            rem, er = remover_episodio(self.app.pasta, ep, lixeira)
+            rem, er = remover_episodio(self.app.pasta, ep, lixeira,
+                                       datas.get((ep['serie'].lower(), ep['temporada'], ep['episodio'])))
             feitos += 1 if rem else 0
             erros += er
         self.atualizar()
