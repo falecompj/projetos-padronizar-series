@@ -1386,7 +1386,7 @@ class Biblioteca(ttk.Frame if tk else object):
         super().__init__(master)
         self.app = app
         self.eps = []
-        self.jf_series, self.jf_eps, self.jf_prox, self.jf_nao_idx = {}, {}, {}, set()
+        self.jf_series, self.jf_eps, self.jf_prox, self.jf_nao_idx, self.jf_por_arquivo = {}, {}, {}, set(), {}
         self.posters, self._imgs = {}, {}
         self._jf_atu_ocupado = False
         self._jf_atu_fila = queue.Queue()
@@ -1468,13 +1468,16 @@ class Biblioteca(ttk.Frame if tk else object):
         try:
             garantir_config(self.app.pasta)
             db = banco(self.app.pasta)
-            self.jf_series, self.jf_eps = pdb.ler_jf_series(db), pdb.ler_jf_episodios(db)
+            ck = ext.chave_serie
+            self.jf_series = {ck(r['serie']): r for r in pdb.ler_jf_series(db).values()}
+            self.jf_eps = {f"{ck(r['serie'])}|{r['temporada']}|{r['episodio']}": r for r in pdb.ler_jf_episodios(db).values()}
+            self.jf_por_arquivo = {(r.get('arquivo') or '').lower(): r for r in self.jf_eps.values() if r.get('arquivo')}
             prox = {}
             for p in pdb.ler_jf_proximos(db):
-                prox.setdefault(p['serie'].lower(), p)
+                prox.setdefault(ck(p['serie']), p)
             self.jf_prox = prox
         except Exception:
-            self.jf_series, self.jf_eps, self.jf_prox = {}, {}, {}
+            self.jf_series, self.jf_eps, self.jf_prox, self.jf_por_arquivo = {}, {}, {}, {}
         self.posters = {}
         for k, sr in self.jf_series.items():
             if sr.get('jf_id') and sr.get('poster_tag'):
@@ -1579,14 +1582,20 @@ class Biblioteca(ttk.Frame if tk else object):
                          + f'.  Atualizado as {datetime.now():%H:%M:%S}.')
 
     def _jf_ep(self, ep):
-        return self.jf_eps.get(f"{ep['serie'].lower()}|{ep['temporada']}|{ep['episodio']}")
+        j = self.jf_eps.get(f"{ext.chave_serie(ep['serie'])}|{ep['temporada']}|{ep['episodio']}")
+        if j is None:                                            # nome da serie diferente no Jellyfin: acha pelo nome do arquivo
+            for a in ep['arquivos']:
+                j = self.jf_por_arquivo.get(os.path.basename(a).lower())
+                if j:
+                    break
+        return j
 
     def _em_andamento(self, ep):
         j = self._jf_ep(ep)
         return bool(j and (j.get('posicao_seg') or 0) > 30 and not j.get('visto'))
 
     def _poster(self, serie):
-        arq = self.posters.get(serie.lower())
+        arq = self.posters.get(ext.chave_serie(serie))
         if not arq:
             return None
         if arq not in self._imgs:
@@ -1614,7 +1623,8 @@ class Biblioteca(ttk.Frame if tk else object):
         corpo = ttk.Frame(c)
         corpo.grid(row=0, column=txt_col, sticky='nw')
         larg = self.LARGURA - 24 - (self.POSTER_L + 10 if img is not None else 0)
-        sr = self.jf_series.get(ep['serie'].lower()) or {}
+        j = self._jf_ep(ep)
+        sr = self.jf_series.get(ext.chave_serie(ep['serie'])) or (self.jf_series.get(ext.chave_serie(j['serie'])) if j else None) or {}
         titulo = ('\u2665 ' if sr.get('favorita') else '') + ep['serie']          # coracao = favorita no Jellyfin
         ttk.Label(corpo, text=titulo, font=('Segoe UI', 11, 'bold'), wraplength=larg, justify='left').pack(anchor='w')
         info = [x for x in (str(sr['ano']) if sr.get('ano') else '', {'Continuing': 'em exibicao', 'Ended': 'encerrada'}.get(sr.get('situacao') or '', ''),
@@ -1624,17 +1634,16 @@ class Biblioteca(ttk.Frame if tk else object):
         ttk.Label(corpo, text=f"Temporada {ep['temporada']}  ·  Episodio {ep['episodio']}").pack(anchor='w', pady=(4, 2))
         if eh_proximo:
             ttk.Label(corpo, text='>> PROXIMO A ASSISTIR', foreground='#1d4ed8', font=('Segoe UI', 9, 'bold')).pack(anchor='w', pady=(0, 2))
-        j = self._jf_ep(ep)
         det = ext.jf_detalhe_episodio(j) if ext else ''
         if det:
             ttk.Label(corpo, text=det, font=('Segoe UI', 9, 'bold'), wraplength=larg).pack(anchor='w')
-        if (ep['serie'].lower(), ep['temporada'], ep['episodio']) in self.jf_nao_idx:
+        if (ext.chave_serie(ep['serie']), ep['temporada'], ep['episodio']) in self.jf_nao_idx and j is None:
             ttk.Label(corpo, text='! Jellyfin ainda nao indexou este episodio', wraplength=larg).pack(anchor='w')
         elif j is not None:
             ttk.Label(corpo, text='Jellyfin: legenda ' + (j['legendas'] if j.get('legendas') else 'nao encontrada'),
                       foreground='#555555', wraplength=larg).pack(anchor='w')
         if eh_proximo:
-            pr = self.jf_prox.get(ep['serie'].lower())
+            pr = self.jf_prox.get(ext.chave_serie(ep['serie']))
             if pr and pr.get('estreia'):
                 try:
                     dt = datetime.strptime(pr['estreia'], '%Y-%m-%d').strftime('%d/%m')
@@ -1732,12 +1741,13 @@ class Biblioteca(ttk.Frame if tk else object):
                 return
         feitos, erros = 0, []
         try:
-            datas = ext.datas_reais_vistos(pdb.ler_jf_episodios(banco(self.app.pasta)))
+            datas = {(ext.chave_serie(v['serie']), v['temporada'], v['episodio']): v['ultima_reproducao']
+                     for v in pdb.ler_jf_episodios(banco(self.app.pasta)).values() if v.get('visto') and v.get('ultima_reproducao')}
         except Exception:
             datas = {}
         for ep in lista:
             rem, er = remover_episodio(self.app.pasta, ep, lixeira,
-                                       datas.get((ep['serie'].lower(), ep['temporada'], ep['episodio'])))
+                                       datas.get((ext.chave_serie(ep['serie']), ep['temporada'], ep['episodio'])))
             feitos += 1 if rem else 0
             erros += er
         self.atualizar()

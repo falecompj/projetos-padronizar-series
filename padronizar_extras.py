@@ -42,6 +42,11 @@ def norm(txt):
     return re.sub(r'[^a-z0-9]+', '', txt.lower())
 
 
+def chave_serie(nome):
+    """Chave para casar o nome da pasta com o do Jellyfin: sem acento, pontuacao nem ano final ('Chicago Fire (2012)' = 'Chicago Fire')."""
+    return norm(re.sub(r'\s*[\(\[]\d{4}[\)\]]\s*$', '', nome or ''))
+
+
 def pega_env(lista_env, chave):
     v = os.environ.get(chave)
     for d in lista_env:
@@ -409,7 +414,9 @@ def jellyfin_snapshot(cfg):
         legs = []
         for st in it.get('MediaStreams') or []:
             if st.get('Type') == 'Subtitle':
-                legs.append((st.get('Language') or '?') + (' (externa)' if st.get('IsExternal') else ''))
+                rot = (st.get('Language') or 'sem idioma') + (' (externa)' if st.get('IsExternal') else '')
+                if rot not in legs:
+                    legs.append(rot)
         episodios.append({
             'serie': it['SeriesName'], 'temporada': int(it['ParentIndexNumber']), 'episodio': int(it['IndexNumber']),
             'id': it.get('Id'), 'visto': bool(ud.get('Played')), 'plays': int(ud.get('PlayCount') or 0),
@@ -482,14 +489,14 @@ def jf_nao_indexados(eps, jf_eps):
     if not jf_eps:
         return set()
     nomes = {(v.get('arquivo') or '').lower() for v in jf_eps.values()}
-    saida = set()
+    saida = set()      # chaves (chave_serie, temporada, episodio); jf_eps ja vem indexado por chave_serie
     for e in eps:
         if not e.get('tem_video') or e.get('baixando'):
             continue
         videos = [os.path.basename(a).lower() for a in e['arquivos'] if os.path.splitext(a)[1].lower() in VIDEOS]
-        if f"{e['serie'].lower()}|{e['temporada']}|{e['episodio']}" in jf_eps or any(v in nomes for v in videos):
+        if f"{chave_serie(e['serie'])}|{e['temporada']}|{e['episodio']}" in jf_eps or any(v in nomes for v in videos):
             continue
-        saida.add((e['serie'].lower(), e['temporada'], e['episodio']))
+        saida.add((chave_serie(e['serie']), e['temporada'], e['episodio']))
     return saida
 
 
