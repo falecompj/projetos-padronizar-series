@@ -29,6 +29,7 @@ except ImportError:
     legendas_serie = None
 
 import padronizar_db as pdb
+import padronizar_cores as cores
 try:
     import padronizar_extras as ext
 except ImportError:
@@ -685,7 +686,7 @@ class App(tk.Tk if tk else object):
         self.tree.configure(yscrollcommand=sb.set)
         self.tree.pack(side='left', fill='both', expand=True)
         sb.pack(side='left', fill='y')
-        self.tree.tag_configure('alerta', foreground='#b45309')
+        self.tree.tag_configure('alerta', foreground=cores.LARANJA, font=cores.NEGRITO)
         paineis.add(quadro, weight=3)
 
         quadro2 = ttk.LabelFrame(paineis, text='Concluidos com sucesso (a partir do log)', padding=4)
@@ -697,7 +698,7 @@ class App(tk.Tk if tk else object):
         self.tree_hist.configure(yscrollcommand=sb2.set)
         self.tree_hist.pack(side='left', fill='both', expand=True)
         sb2.pack(side='left', fill='y')
-        self.tree_hist.tag_configure('ok', foreground='#15803d')
+        self.tree_hist.tag_configure('ok', foreground=cores.AZUL)
         paineis.add(quadro2, weight=2)
 
         self.var_msg = tk.StringVar()
@@ -1038,8 +1039,8 @@ class AbaLegendas(ttk.Frame if tk else object):
         self.tree.configure(yscrollcommand=sb.set)
         self.tree.pack(side='left', fill='both', expand=True)
         sb.pack(side='left', fill='y')
-        self.tree.tag_configure('ok', foreground='#15803d')
-        self.tree.tag_configure('erro', foreground='#b45309')
+        self.tree.tag_configure('ok', foreground=cores.AZUL)
+        self.tree.tag_configure('erro', foreground=cores.LARANJA, font=cores.NEGRITO)
         self.tree.bind('<Double-1>', self.duplo_clique)
         ttk.Label(self, textvariable=self.var_msg, anchor='w', padding=(10, 4)).pack(fill='x')
 
@@ -1371,7 +1372,7 @@ class AbaLegendas(ttk.Frame if tk else object):
             self.var_msg.set(f'{n} legenda(s) encontrada(s) para os proximos episodios.' if n
                              else 'Nenhuma legenda nova depois dos ultimos episodios vistos.')
         else:
-            self.var_msg.set('Download concluido. Verde = baixada; laranja = nao foi possivel.')
+            self.var_msg.set('Download concluido. Azul = baixada; laranja (negrito) = nao foi possivel.')
             self.app.biblioteca.atualizar()
             self.app.rescan_jellyfin()
 
@@ -1793,10 +1794,10 @@ class Biblioteca(ttk.Frame if tk else object):
         info = [x for x in (str(sr['ano']) if sr.get('ano') else '', {'Continuing': 'em exibicao', 'Ended': 'encerrada'}.get(sr.get('situacao') or '', ''),
                             f"nota {sr['nota']:.1f}" if sr.get('nota') else '') if x]
         if info:
-            ttk.Label(corpo, text='  ·  '.join(info), foreground='#555555', wraplength=larg).pack(anchor='w')
+            ttk.Label(corpo, text='  ·  '.join(info), foreground=cores.CINZA_TEXTO, wraplength=larg).pack(anchor='w')
         ttk.Label(corpo, text=f"Temporada {ep['temporada']}  ·  Episodio {ep['episodio']}").pack(anchor='w', pady=(4, 2))
         if eh_proximo:
-            ttk.Label(corpo, text='>> PROXIMO A ASSISTIR', foreground='#1d4ed8', font=('Segoe UI', 9, 'bold')).pack(anchor='w', pady=(0, 2))
+            ttk.Label(corpo, text='>> PROXIMO A ASSISTIR', foreground=cores.AZUL, font=('Segoe UI', 9, 'bold')).pack(anchor='w', pady=(0, 2))
         det = ext.jf_detalhe_episodio(j) if ext else ''
         if det:
             ttk.Label(corpo, text=det, font=('Segoe UI', 9, 'bold'), wraplength=larg).pack(anchor='w')
@@ -1804,7 +1805,7 @@ class Biblioteca(ttk.Frame if tk else object):
             ttk.Label(corpo, text='! Jellyfin ainda nao indexou este episodio', wraplength=larg).pack(anchor='w')
         elif j is not None:
             ttk.Label(corpo, text='Jellyfin: legenda ' + (j['legendas'] if j.get('legendas') else 'nao encontrada'),
-                      foreground='#555555', wraplength=larg).pack(anchor='w')
+                      foreground=cores.CINZA_TEXTO, wraplength=larg).pack(anchor='w')
         if eh_proximo:
             pr = self.jf_prox.get(ext.chave_serie(ep['serie']))
             if pr and pr.get('estreia'):
@@ -1813,7 +1814,7 @@ class Biblioteca(ttk.Frame if tk else object):
                 except ValueError:
                     dt = pr['estreia']
                 ttk.Label(corpo, text=f"Proximo a sair: {ext.se_txt(pr['temporada'], pr['episodio'])} em {dt}",
-                          foreground='#555555', wraplength=larg).pack(anchor='w')
+                          foreground=cores.CINZA_TEXTO, wraplength=larg).pack(anchor='w')
         var = tk.BooleanVar(value=False)
         txt = 'Assistida' if not ep['baixando'] else f"Baixando ({ep['baixando']})"
         cb = ttk.Checkbutton(corpo, text=txt, variable=var, command=lambda: self.marcar(ep, var))

@@ -14,6 +14,7 @@ from tkinter import filedialog, messagebox, ttk
 
 import padronizar_db as pdb
 import padronizar_extras as ext
+from padronizar_cores import LARANJA, NEGRITO
 
 GRUPOS_SUGERIDOS = ('Eu', 'Eu e Esposa')
 
@@ -31,7 +32,7 @@ def _tabela(master, colunas, altura=10, multiplo=False):
     arv.pack(side='left', fill='both', expand=True)
     sb.pack(side='left', fill='y')
     arv.quadro = quadro
-    arv.tag_configure('pendente', foreground='#b45309')
+    arv.tag_configure('pendente', foreground=LARANJA, font=NEGRITO)
     return arv
 
 

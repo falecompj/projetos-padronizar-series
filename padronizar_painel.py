@@ -13,10 +13,7 @@ from tkinter import filedialog, messagebox, ttk
 
 import padronizar_db as pdb
 import padronizar_extras as ext
-
-LARANJA = '#b45309'
-AZUL = '#1d4ed8'
-CINZA = '#6b7280'
+from padronizar_cores import AZUL, CINZA, LARANJA, NEGRITO
 
 
 def _tabela(master, colunas, altura=10, multiplo=False):
@@ -32,7 +29,7 @@ def _tabela(master, colunas, altura=10, multiplo=False):
     arv.pack(side='left', fill='both', expand=True)
     sb.pack(side='left', fill='y')
     arv.quadro = quadro
-    arv.tag_configure('novo', foreground=LARANJA)
+    arv.tag_configure('novo', foreground=LARANJA, font=NEGRITO)
     arv.tag_configure('vazio', foreground=AZUL)
     arv.tag_configure('inativa', foreground=CINZA)
     return arv

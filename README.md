@@ -169,8 +169,8 @@ Séries com status diferente de "acompanhando" não entram na busca. O último v
 
 - Pasta: `padronizar-series`
 - Repositorio: falecompj/projetos-padronizar-series
-- Arquivos versionados: 102
-- Por tipo: .bak (82), .py (9), .ps1 (4), .ico (2), .spec (2), .gitignore (1), .md (1), .txt (1)
+- Arquivos versionados: 107
+- Por tipo: .bak (86), .py (10), .ps1 (4), .ico (2), .spec (2), .gitignore (1), .md (1), .txt (1)
 
 ### Arquivos na raiz da pasta
 
@@ -181,6 +181,7 @@ Séries com status diferente de "acompanhando" não entram na busca. O último v
 - `legendas_client.py`
 - `legendas_serie.py`
 - `mover_para_projetos.ps1`
+- `padronizar_cores.py`
 - `padronizar_db.py`
 - `padronizar_extras.py`
 - `padronizar_nomes_gui.py`
@@ -191,7 +192,7 @@ Séries com status diferente de "acompanhando" não entram na busca. O último v
 
 ### Subpastas
 
-- `backups/` (86 arquivo(s))
+- `backups/` (90 arquivo(s))
 <!-- AUTO:FIM -->
 
 ## Jellyfin na aba "Para assistir"
@@ -223,3 +224,9 @@ Marque/desmarque os tres filtros e use "Buscar" para uma serie. Botoes: **Copiar
 **Salvar em arquivo...** (.txt ou .csv para o Excel) e **Abrir no navegador** (ou duplo clique). Sem nada selecionado, vale tudo o que o filtro mostra.
 Nao usa internet: le o calendario e o codigo TMDB ja guardados; para uma serie sem link, abra a aba Series e atualize o calendario.
 Series pausadas/abandonadas/finalizadas (aba Series) so aparecem em "Para assistir".
+
+## Cores (daltonismo)
+
+Todas as cores ficam em `padronizar_cores.py`: **azul** = ok / baixada / proximo a assistir, **laranja em negrito** = alerta / erro / novo / pendente,
+cinza = inativo. O verde foi removido (confunde com laranja/vermelho). Nenhuma informacao depende so da cor: sempre ha texto
+(`erro:`, `baixada:`, `>> PROXIMO A ASSISTIR`, coluna Status) ou negrito junto. Para trocar uma cor, edite so esse arquivo.
