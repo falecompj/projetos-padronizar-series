@@ -991,6 +991,30 @@ class App(tk.Tk if tk else object):
         self._job = self.after(max(5, self.var_seg.get()) * 1000, self.ciclo_monitor)
 
 
+def ajustar_colunas(arv, minimo=60, maximo=520):
+    """Ajusta as colunas de um Treeview: cada uma pega o tamanho do seu conteudo (cabecalho e celulas) e o conjunto e
+    reduzido ou ampliado na mesma proporcao para ocupar exatamente a largura da tabela (sem cortar o texto, se couber)."""
+    try:
+        import tkinter.font as tkfont
+        fonte = tkfont.nametofont('TkDefaultFont')
+        disp = arv.winfo_width() - 6
+        if disp < 150:                       # janela ainda nao desenhada
+            return
+        cols = list(arv['columns'])
+        linhas = arv.get_children()[:300]
+        pref = []
+        for c in cols:
+            w = fonte.measure(str(arv.heading(c, 'text'))) + 30
+            for iid in linhas:
+                w = max(w, fonte.measure(str(arv.set(iid, c))) + 18)
+            pref.append(max(minimo, min(maximo, w)))
+        esc = disp / max(1, sum(pref))
+        for c, w in zip(cols, pref):
+            arv.column(c, width=max(40, int(w * esc)), stretch=False)
+    except Exception:
+        pass
+
+
 class AbaLegendas(ttk.Frame if tk else object):
     """Aba 'Legendas': para cada serie dos grupos, procura no Legendas.net as legendas dos episodios
     SEGUINTES ao ultimo visto (informado na aba Manutencao > Ultimos vistos ou registrado ao marcar 'Assistida').
@@ -1023,6 +1047,9 @@ class AbaLegendas(ttk.Frame if tk else object):
                         variable=self.var_auto, command=self.salvar_auto).pack(side='left')
         ttk.Button(barra2, text='Baixar legendas faltando agora', command=lambda: self.app.legenda_automatica(manual=True)).pack(side='left', padx=10)
         ttk.Button(barra2, text='Ajustar sincronia...', command=self.sincronia).pack(side='left')
+        self.var_ajusta = tk.BooleanVar(value=True)
+        ttk.Checkbutton(barra2, text='Ajustar colunas a janela', variable=self.var_ajusta,
+                        command=self.ajustar).pack(side='left', padx=(18, 0))
         ttk.Label(self, text='Para cada serie dos grupos procura o episodio seguinte ao ultimo visto (e os que vierem depois). '
                              'Credenciais: LEGENDAS_EMAIL e LEGENDAS_SENHA no .env.',
                   padding=(10, 0)).pack(fill='x')
@@ -1032,17 +1059,31 @@ class AbaLegendas(ttk.Frame if tk else object):
         cols = (('grupo', 'Grupo', 100), ('serie', 'Serie', 210), ('ep', 'Episodio', 80), ('env', 'Enviada', 85),
                 ('rel', 'Versao (release)', 230), ('uploader', 'Legendador', 120), ('sit', 'Situacao', 240))
         self.tree = ttk.Treeview(quadro, columns=[c[0] for c in cols], show='headings', selectmode='extended')
+        self._cols_base = {c: w for c, _t, w in cols}
         for c, t, w in cols:
             self.tree.heading(c, text=t)
             self.tree.column(c, width=w, anchor='w')
         sb = ttk.Scrollbar(quadro, orient='vertical', command=self.tree.yview)
-        self.tree.configure(yscrollcommand=sb.set)
-        self.tree.pack(side='left', fill='both', expand=True)
-        sb.pack(side='left', fill='y')
+        sbx = ttk.Scrollbar(quadro, orient='horizontal', command=self.tree.xview)       # aparece util com o ajuste desligado
+        self.tree.configure(yscrollcommand=sb.set, xscrollcommand=sbx.set)
+        quadro.rowconfigure(0, weight=1)
+        quadro.columnconfigure(0, weight=1)
+        self.tree.grid(row=0, column=0, sticky='nsew')
+        sb.grid(row=0, column=1, sticky='ns')
+        sbx.grid(row=1, column=0, sticky='ew')
+        self.tree.bind('<Configure>', lambda e: self.ajustar())
         self.tree.tag_configure('ok', foreground=cores.AZUL)
         self.tree.tag_configure('erro', foreground=cores.LARANJA, font=cores.NEGRITO)
         self.tree.bind('<Double-1>', self.duplo_clique)
         ttk.Label(self, textvariable=self.var_msg, anchor='w', padding=(10, 4)).pack(fill='x')
+
+    def ajustar(self):
+        """Colunas ajustadas a janela (caixa marcada) ou nos tamanhos originais (caixa desmarcada; use a barra de rolagem)."""
+        if self.var_ajusta.get():
+            ajustar_colunas(self.tree)
+        else:
+            for c, w in self._cols_base.items():
+                self.tree.column(c, width=w, stretch=False)
 
     @staticmethod
     def _nome_limpo(bruto):
@@ -1363,6 +1404,7 @@ class AbaLegendas(ttk.Frame if tk else object):
                         self.tree.item(iid, tags=(tag,))
         except queue.Empty:
             pass
+        self.ajustar()
         if fim is None:
             self.after(150, self.drenar)
             return
@@ -1418,6 +1460,7 @@ class JanelaLinks(tk.Toplevel if tk else object):
         sb.pack(side='right', fill='y')
         self.arv.pack(side='left', fill='both', expand=True)
         self.arv.bind('<Double-1>', lambda e: self.abrir())
+        self.arv.bind('<Configure>', lambda e: ajustar_colunas(self.arv))
         self.arv.bind('<Button-3>', self.menu_contexto)           # botao direito: copiar o link da linha
         bt = ttk.Frame(self, padding=(10, 0, 10, 6))
         bt.pack(fill='x')
@@ -1444,6 +1487,7 @@ class JanelaLinks(tk.Toplevel if tk else object):
             self.itens[iid] = r
             self.arv.insert('', 'end', iid=iid, values=(r['serie'], ext.se_txt(r['t'], r['e']), r['tipo'], r['data'],
                                                          r['url'] or '(sem codigo TMDB)'))
+        ajustar_colunas(self.arv)
         sem = sum(1 for r in lista if not r['url'])
         cont = {t: sum(1 for r in lista if r['tipo'] == t) for t in (ext.TIPO_ASSISTIR, ext.TIPO_ATRASADO, ext.TIPO_FUTURO)}
         self.var_msg.set(f"{len(lista)} episodio(s): {cont[ext.TIPO_ASSISTIR]} para assistir, {cont[ext.TIPO_ATRASADO]} atrasado(s), "
