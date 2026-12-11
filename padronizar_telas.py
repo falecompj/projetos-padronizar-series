@@ -682,6 +682,8 @@ class AbaAvisos(_Aba):
         self.var_env = tk.StringVar()
         self.var_agente = tk.StringVar()
         self._fila = queue.Queue()
+        self.var_status = tk.StringVar()
+        ttk.Label(self, textvariable=self.var_status, font=NEGRITO, wraplength=900, justify='left').pack(anchor='w', pady=(0, 6))
 
         t = ttk.LabelFrame(self, text='Telegram (avisos)', padding=8)
         t.pack(fill='x')
@@ -747,6 +749,11 @@ class AbaAvisos(_Aba):
         ttk.Button(self, text='Salvar opcoes', command=self.salvar).pack(anchor='w', pady=8)
         ttk.Label(self, textvariable=self.var_env, justify='left', wraplength=900).pack(anchor='w')
 
+    def msg(self, texto):
+        """Mostra o resultado aqui no topo da aba (a barra de status da janela fica longe e passava despercebida)."""
+        self.var_status.set(texto)
+        super().msg(texto)
+
     # ---- opcoes
     def recarregar(self):
         cfg = pdb.ler_dict(self.db, 'config')
@@ -796,9 +803,12 @@ class AbaAvisos(_Aba):
 
         def espera():
             try:
-                self.msg(fila.get_nowait())
+                texto = fila.get_nowait()
             except queue.Empty:
                 self.after(300, espera)
+                return
+            self.msg(texto)
+            messagebox.showinfo('Avisos', texto, parent=self)
         self.after(300, espera)
 
     def _envs(self):
