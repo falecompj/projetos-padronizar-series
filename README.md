@@ -85,7 +85,7 @@ Em `C:\Projetos\.env` (ou ao lado do programa), além de `SERIES_PASTA`, `ORGANI
 Uma linha por série (grupos + o que está nas pastas): **último visto**, **próximo a ver**, quantos episódios **na fila**, **faltando** (buracos entre o próximo a ver e o último que está na pasta), **próximo lançamento** (TMDB) e **alerta**. Laranja = episódio novo que saiu e não está na pasta; azul = nada na fila para assistir; cinza = série pausada/abandonada/finalizada. O título da janela mostra quantas séries têm episódio novo.
 
 - **Atualizar calendário (TMDB)** consulta o TMDB (em segundo plano); ao abrir o programa, se o calendário estiver velho (padrão 12 h), atualiza sozinho.
-- Embaixo: **status** (acompanhando, pausada, abandonada, finalizada), **nota** (1 a 10) e **observação** de cada série. Séries que não estão "acompanhando" ficam fora dos alertas, do calendário, da busca de legendas e das legendas automáticas.
+- Embaixo: **status** (acompanhando, pausada, abandonada, finalizada) e **observação** de cada série (a nota foi retirada da tela). A caixa **Ajustar colunas à janela** encaixa as colunas na largura da tabela (desmarcada, use a barra de rolagem). Séries que não estão "acompanhando" ficam fora dos alertas, do calendário, da busca de legendas e das legendas automáticas.
 - Em **Para assistir**, o cartão do próximo episódio de cada série fica com borda grossa e a marca `>> PROXIMO A ASSISTIR`.
 
 ## Aba Estatísticas
@@ -169,8 +169,8 @@ Séries com status diferente de "acompanhando" não entram na busca. O último v
 
 - Pasta: `padronizar-series`
 - Repositorio: falecompj/projetos-padronizar-series
-- Arquivos versionados: 108
-- Por tipo: .bak (87), .py (10), .ps1 (4), .ico (2), .spec (2), .gitignore (1), .md (1), .txt (1)
+- Arquivos versionados: 112
+- Por tipo: .bak (90), .py (11), .ps1 (4), .ico (2), .spec (2), .gitignore (1), .md (1), .txt (1)
 
 ### Arquivos na raiz da pasta
 
@@ -187,12 +187,13 @@ Séries com status diferente de "acompanhando" não entram na busca. O último v
 - `padronizar_nomes_gui.py`
 - `padronizar_painel.py`
 - `padronizar_telas.py`
+- `padronizar_ui.py`
 - `PadronizarSeries.spec`
 - `requirements.txt`
 
 ### Subpastas
 
-- `backups/` (91 arquivo(s))
+- `backups/` (94 arquivo(s))
 <!-- AUTO:FIM -->
 
 ## Jellyfin na aba "Para assistir"

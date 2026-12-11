@@ -1,4 +1,4 @@
-"""Abas novas do Padronizar series: 'Series' (painel por serie: proximo episodio, calendario, alertas, status e nota),
+"""Abas novas do Padronizar series: 'Series' (painel por serie: proximo episodio, calendario, alertas, status),
 'Estatisticas' (o que ja foi visto, uso de disco) e 'Qualidade' (episodios faltando, duplicados, ja vistos ainda no disco),
 mais o dialogo de ajuste de sincronia de legenda. So tkinter da biblioteca padrao; a logica esta em padronizar_extras.py.
 
@@ -14,6 +14,7 @@ from tkinter import filedialog, messagebox, ttk
 import padronizar_db as pdb
 import padronizar_extras as ext
 from padronizar_cores import AZUL, CINZA, LARANJA, NEGRITO
+from padronizar_ui import ajustar_colunas
 
 
 def _tabela(master, colunas, altura=10, multiplo=False):
@@ -25,9 +26,14 @@ def _tabela(master, colunas, altura=10, multiplo=False):
         arv.heading(cid, text=titulo)
         arv.column(cid, width=larg, anchor='w')
     sb = ttk.Scrollbar(quadro, orient='vertical', command=arv.yview)
-    arv.configure(yscrollcommand=sb.set)
-    arv.pack(side='left', fill='both', expand=True)
-    sb.pack(side='left', fill='y')
+    sbx = ttk.Scrollbar(quadro, orient='horizontal', command=arv.xview)
+    arv.configure(yscrollcommand=sb.set, xscrollcommand=sbx.set)
+    quadro.rowconfigure(0, weight=1)
+    quadro.columnconfigure(0, weight=1)
+    arv.grid(row=0, column=0, sticky='nsew')
+    sb.grid(row=0, column=1, sticky='ns')
+    sbx.grid(row=1, column=0, sticky='ew')
+    arv.larguras_base = {cid: larg for cid, _t, larg in colunas}
     arv.quadro = quadro
     arv.tag_configure('novo', foreground=LARANJA, font=NEGRITO)
     arv.tag_configure('vazio', foreground=AZUL)
@@ -60,7 +66,7 @@ class _Base(ttk.Frame):
 # ====================================================================== aba Series
 class AbaSeries(_Base):
     """Uma linha por serie: ultimo visto, proximo a assistir, quantos na fila, o que falta, proximo lancamento (TMDB)
-    e alertas (episodio novo sem arquivo, fila vazia). Status, nota e observacao de cada serie."""
+    e alertas (episodio novo sem arquivo, fila vazia). Status e observacao de cada serie."""
 
     def __init__(self, master, app, logica):
         super().__init__(master, app, logica)
@@ -70,7 +76,6 @@ class AbaSeries(_Base):
         self.ocupado = False
         self._auto_feito = False
         self.var_status = tk.StringVar(value='acompanhando')
-        self.var_nota = tk.IntVar(value=0)
         self.var_obs = tk.StringVar()
         self.var_nome = tk.StringVar()
 
@@ -79,6 +84,8 @@ class AbaSeries(_Base):
         ttk.Button(barra, text='Atualizar', command=self.recarregar).pack(side='left')
         self.btn_cal = ttk.Button(barra, text='Atualizar calendario (TMDB)', command=lambda: self.atualizar_calendario())
         self.btn_cal.pack(side='left', padx=6)
+        self.var_ajusta = tk.BooleanVar(value=True)
+        ttk.Checkbutton(barra, text='Ajustar colunas a janela', variable=self.var_ajusta, command=self.ajustar).pack(side='left', padx=(10, 0))
         self.var_alertas = tk.StringVar()
         ttk.Label(barra, textvariable=self.var_alertas, font=('Segoe UI', 10, 'bold')).pack(side='left', padx=14)
         ttk.Label(self, text='Laranja = episodio novo que saiu e nao esta na pasta; azul = nada na fila para assistir; cinza = serie pausada/'
@@ -87,19 +94,18 @@ class AbaSeries(_Base):
 
         quadro = ttk.Frame(self, padding=(10, 6))
         quadro.pack(fill='both', expand=True)
-        self.arv = _tabela(quadro, [('serie', 'Serie', 190), ('grupo', 'Grupo', 85), ('status', 'Status', 90), ('nota', 'Nota', 40),
+        self.arv = _tabela(quadro, [('serie', 'Serie', 190), ('grupo', 'Grupo', 85), ('status', 'Status', 90),
                                     ('visto', 'Ultimo visto', 85), ('prox', 'Proximo a ver', 90), ('fila', 'Na fila', 50),
                                     ('falta', 'Faltando', 130), ('lanca', 'Proximo lancamento', 180), ('alerta', 'Alerta', 300)], 14)
         self.arv.quadro.pack(fill='both', expand=True)
         self.arv.bind('<<TreeviewSelect>>', self.selecionar)
+        self.arv.bind('<Configure>', lambda e: self.ajustar())
 
         f = ttk.LabelFrame(self, text='Serie selecionada', padding=8)
         f.pack(fill='x', padx=10, pady=(0, 4))
         ttk.Label(f, textvariable=self.var_nome, font=('Segoe UI', 10, 'bold'), width=28).pack(side='left')
         ttk.Label(f, text='Status:').pack(side='left')
-        ttk.Combobox(f, textvariable=self.var_status, values=pdb.STATUS_SERIE, state='readonly', width=13).pack(side='left', padx=4)
-        ttk.Label(f, text='Nota (1-10, 0 = sem nota):').pack(side='left', padx=(8, 0))
-        ttk.Spinbox(f, from_=0, to=10, width=4, textvariable=self.var_nota).pack(side='left', padx=4)
+        ttk.Combobox(f, textvariable=self.var_status, values=pdb.STATUS_SERIE, state='readonly', width=15).pack(side='left', padx=4)
         ttk.Label(f, text='Observacao:').pack(side='left', padx=(8, 0))
         ttk.Entry(f, textvariable=self.var_obs, width=34).pack(side='left', padx=4, fill='x', expand=True)
         ttk.Button(f, text='Salvar', command=self.salvar).pack(side='left', padx=6)
@@ -126,8 +132,9 @@ class AbaSeries(_Base):
             v, p = r['visto'], r['proximo']
             falta = ', '.join(ext.se_txt(t, e) for t, e in r['faltando'][:4]) + (' ...' if len(r['faltando']) > 4 else '')
             self.arv.insert('', 'end', iid=iid, tags=(r['tag'],) if r['tag'] else (), values=(
-                r['serie'], r['grupo'], r['status'], r['nota'] or '', ext.se_txt(v['s'], v['e']) if v else '-',
+                r['serie'], r['grupo'], r['status'], ext.se_txt(v['s'], v['e']) if v else '-',
                 ext.se_txt(p['temporada'], p['episodio']) if p else '-', r['na_fila'], falta, r['lanca'], r['alerta']))
+        self.ajustar()
         novos = sum(1 for r in self.linhas if r['tag'] == 'novo')
         vazios = sum(1 for r in self.linhas if r['tag'] == 'vazio')
         self.var_alertas.set(f'{novos} serie(s) com episodio novo  |  {vazios} sem episodio na fila')
@@ -155,7 +162,15 @@ class AbaSeries(_Base):
         except ValueError:
             return 'consultado'
 
-    # ---- status / nota / observacao
+    def ajustar(self):
+        """Colunas ajustadas a janela (caixa marcada) ou nos tamanhos originais (use a barra de rolagem)."""
+        if self.var_ajusta.get():
+            ajustar_colunas(self.arv)
+        else:
+            for c, w in self.arv.larguras_base.items():
+                self.arv.column(c, width=w, stretch=False)
+
+    # ---- status / observacao (a nota foi retirada da tela; o valor que ja estava gravado e mantido)
     def selecionar(self, _e=None):
         sel = self.arv.selection()
         if not sel or sel[0] not in self.por_iid:
@@ -163,7 +178,6 @@ class AbaSeries(_Base):
         r = self.por_iid[sel[0]]
         self.var_nome.set(r['serie'])
         self.var_status.set(r['status'])
-        self.var_nota.set(r['nota'] or 0)
         self.var_obs.set(r['obs'])
 
     def salvar(self):
@@ -172,7 +186,8 @@ class AbaSeries(_Base):
             self.var_msg.set('Selecione uma serie na lista.')
             return
         try:
-            pdb.salvar_series_info(self.db, nome, self.var_status.get(), self.var_nota.get(), self.var_obs.get())
+            nota_antiga = next((r['nota'] for r in self.linhas if r['serie'] == nome), None)
+            pdb.salvar_series_info(self.db, nome, self.var_status.get(), nota_antiga, self.var_obs.get())
         except (ValueError, tk.TclError) as e:
             self.var_msg.set(f'Nao salvou: {e}')
             return
