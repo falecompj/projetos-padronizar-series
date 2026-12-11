@@ -807,6 +807,11 @@ class AbaAvisos(_Aba):
             except queue.Empty:
                 self.after(300, espera)
                 return
+            m = re.search(r'TELEGRAM_CHAT_ID=[-\d,]+', texto)
+            if m:                                               # ja deixa copiado: e so colar no .env
+                self.clipboard_clear()
+                self.clipboard_append(m.group(0))
+                texto += f'\n\nCOPIADO: {m.group(0)}\nAbra o .env, cole essa linha (Ctrl+V) e salve.'
             self.msg(texto)
             messagebox.showinfo('Avisos', texto, parent=self)
         self.after(300, espera)
