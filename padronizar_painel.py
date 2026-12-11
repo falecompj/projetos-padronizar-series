@@ -86,6 +86,10 @@ class AbaSeries(_Base):
         self.btn_cal = ttk.Button(barra, text='Atualizar calendario (TMDB)', command=lambda: self.atualizar_calendario())
         self.btn_cal.pack(side='left', padx=6)
         ttk.Button(barra, text='Exportar calendario (.ics)...', command=self.exportar_ics).pack(side='left')
+        self.var_modo = tk.StringVar(value='cartoes')
+        ttk.Label(barra, text='Ver como:').pack(side='left', padx=(12, 2))
+        ttk.Radiobutton(barra, text='Cartoes', variable=self.var_modo, value='cartoes', command=self.trocar_modo).pack(side='left')
+        ttk.Radiobutton(barra, text='Tabela', variable=self.var_modo, value='tabela', command=self.trocar_modo).pack(side='left', padx=(4, 0))
         self.var_ajusta = tk.BooleanVar(value=True)
         ttk.Checkbutton(barra, text='Ajustar colunas a janela', variable=self.var_ajusta, command=self.ajustar).pack(side='left', padx=(10, 0))
         self.var_alertas = tk.StringVar()
@@ -99,9 +103,10 @@ class AbaSeries(_Base):
         self.arv = _tabela(quadro, [('serie', 'Serie', 190), ('grupo', 'Grupo', 85), ('status', 'Status', 90),
                                     ('visto', 'Ultimo visto', 85), ('prox', 'Proximo a ver', 90), ('fila', 'Na fila', 50),
                                     ('falta', 'Faltando', 130), ('lanca', 'Proximo lancamento', 180), ('onde', 'Onde assistir', 230), ('alerta', 'Alerta', 300)], 14)
-        self.arv.quadro.pack(fill='both', expand=True)
         self.arv.bind('<<TreeviewSelect>>', self.selecionar)
         self.arv.bind('<Configure>', lambda e: self.ajustar())
+        self._montar_area_cartoes(quadro)
+        self.trocar_modo()
 
         f = ttk.LabelFrame(self, text='Serie selecionada', padding=8)
         f.pack(fill='x', padx=10, pady=(0, 4))
@@ -139,6 +144,8 @@ class AbaSeries(_Base):
                 ext.se_txt(p['temporada'], p['episodio']) if p else '-', r['na_fila'], falta, r['lanca'],
                 ext.provedores_curtos((stream.get(r['serie'].lower()) or {}).get('provedores') or ''), r['alerta']))
         self.ajustar()
+        self.stream = stream
+        self.desenhar_cartoes()
         novos = sum(1 for r in self.linhas if r['tag'] == 'novo')
         vazios = sum(1 for r in self.linhas if r['tag'] == 'vazio')
         self.var_alertas.set(f'{novos} serie(s) com episodio novo  |  {vazios} sem episodio na fila')
@@ -149,6 +156,114 @@ class AbaSeries(_Base):
             self._auto_feito = True
             if ext.tmdb_chave(self.envs()) and ext.calendario_velho(cal, self._horas_calendario()):
                 self.atualizar_calendario(auto=True)
+
+    # ---- cartoes (uma ficha por serie; a tabela continua disponivel em "Ver como: Tabela")
+    LARG_CARTAO = 360
+
+    def _montar_area_cartoes(self, quadro):
+        self.area_cartoes = ttk.Frame(quadro)
+        self.tela_cartoes = tk.Canvas(self.area_cartoes, highlightthickness=0)
+        sb = ttk.Scrollbar(self.area_cartoes, orient='vertical', command=self.tela_cartoes.yview)
+        self.tela_cartoes.configure(yscrollcommand=sb.set)
+        self.tela_cartoes.pack(side='left', fill='both', expand=True)
+        sb.pack(side='right', fill='y')
+        self.grade = ttk.Frame(self.tela_cartoes)
+        self._id_grade = self.tela_cartoes.create_window(0, 0, window=self.grade, anchor='nw')
+        self.cartoes, self.colunas_cartoes, self._depois = {}, 0, None
+        self.stream = {}
+        self.tela_cartoes.bind('<Configure>', lambda e: self._agendar_layout())
+        self.grade.bind('<Configure>', lambda e: self.tela_cartoes.configure(scrollregion=self.tela_cartoes.bbox('all')))
+        self.tela_cartoes.bind('<Enter>', lambda e: self.tela_cartoes.bind_all('<MouseWheel>', self._roda))
+        self.tela_cartoes.bind('<Leave>', lambda e: self.tela_cartoes.unbind_all('<MouseWheel>'))
+
+    def _roda(self, e):
+        self.tela_cartoes.yview_scroll(-1 if e.delta > 0 else 1, 'units')
+
+    def trocar_modo(self):
+        if self.var_modo.get() == 'cartoes':
+            self.arv.quadro.pack_forget()
+            self.area_cartoes.pack(fill='both', expand=True)
+        else:
+            self.area_cartoes.pack_forget()
+            self.arv.quadro.pack(fill='both', expand=True)
+            self.ajustar()
+
+    def _agendar_layout(self):
+        if self._depois:
+            self.after_cancel(self._depois)
+        self._depois = self.after(120, self._distribuir)
+
+    def _distribuir(self):
+        """Distribui os cartoes em tantas colunas quantas couberem na janela."""
+        self._depois = None
+        larg = max(self.tela_cartoes.winfo_width(), self.LARG_CARTAO)
+        n = max(1, larg // (self.LARG_CARTAO + 10))
+        self.tela_cartoes.itemconfigure(self._id_grade, width=larg)
+        if n == self.colunas_cartoes and self.grade.grid_slaves():
+            return
+        self.colunas_cartoes = n
+        for c in range(n):
+            self.grade.columnconfigure(c, weight=1, uniform='cartao')
+        for i, iid in enumerate(self.cartoes):
+            self.cartoes[iid].grid(row=i // n, column=i % n, sticky='nsew', padx=5, pady=5)
+
+    def _poster_serie(self, serie):
+        try:
+            return self.app.biblioteca._poster(serie)
+        except Exception:
+            return None
+
+    def desenhar_cartoes(self):
+        for w in self.grade.winfo_children():
+            w.destroy()
+        self.cartoes, self.colunas_cartoes = {}, 0
+        escolhido = self.var_nome.get()
+        for i, r in enumerate(self.linhas):
+            iid = f's{i}'
+            cor = {'novo': LARANJA, 'vazio': AZUL, 'inativa': CINZA}.get(r['tag'], None)
+            negrito = r['tag'] == 'novo'
+            quadro = tk.Frame(self.grade, highlightthickness=1, highlightbackground='#c8c8c8', bd=0, background='white', cursor='hand2')
+            corpo = tk.Frame(quadro, background='white')
+            corpo.pack(fill='both', expand=True, padx=8, pady=6)
+            img = self._poster_serie(r['serie'])
+            if img is not None:
+                tk.Label(corpo, image=img, background='white').pack(side='left', anchor='n', padx=(0, 8))
+            txt = tk.Frame(corpo, background='white')
+            txt.pack(side='left', fill='both', expand=True)
+            larg = self.LARG_CARTAO - 40 - (img.width() + 8 if img is not None else 0)
+
+            def linha(texto, fonte=('Segoe UI', 9), cor_=None, quadro_=txt, larg_=larg):
+                if texto:
+                    tk.Label(quadro_, text=texto, font=fonte, foreground=cor_ or '#222222', background='white', wraplength=larg_,
+                             justify='left', anchor='w').pack(anchor='w', fill='x')
+            linha(r['serie'], ('Segoe UI', 11, 'bold'), cor)
+            linha(f"{r['grupo']}  ·  {r['status']}", cor_='#555555')
+            v, p = r['visto'], r['proximo']
+            linha('Ultimo visto: ' + (ext.se_txt(v['s'], v['e']) if v else '-') + '   ·   Proximo a ver: ' +
+                  (ext.se_txt(p['temporada'], p['episodio']) if p else '-') + f"   ·   Na fila: {r['na_fila']}")
+            if r['faltando']:
+                linha('Faltando: ' + ', '.join(ext.se_txt(t, e) for t, e in r['faltando'][:6]) + (' ...' if len(r['faltando']) > 6 else ''))
+            linha('Proximo lancamento: ' + r['lanca'] if r['lanca'] else '')
+            onde = ext.provedores_curtos((self.stream.get(r['serie'].lower()) or {}).get('provedores') or '', 4)
+            linha('Onde assistir: ' + onde if onde else '', cor_='#555555')
+            linha(r['alerta'], ('Segoe UI', 9, 'bold') if negrito or r['tag'] == 'vazio' else ('Segoe UI', 9), cor)
+            self.cartoes[iid] = quadro
+            for w in [quadro, corpo, txt, *corpo.winfo_children(), *txt.winfo_children()]:
+                w.bind('<Button-1>', lambda e, k=iid: self.clicar_cartao(k))
+        self._distribuir()
+        for iid, r in self.por_iid.items():
+            if r['serie'] == escolhido:
+                self._marcar_cartao(iid)
+
+    def _marcar_cartao(self, iid):
+        for k, q in self.cartoes.items():
+            q.configure(highlightbackground=AZUL if k == iid else '#c8c8c8', highlightthickness=3 if k == iid else 1)
+
+    def clicar_cartao(self, iid):
+        self.arv.selection_set(iid)
+        self.arv.see(iid)
+        self.selecionar()
+        self._marcar_cartao(iid)
 
     def _horas_calendario(self):
         try:
