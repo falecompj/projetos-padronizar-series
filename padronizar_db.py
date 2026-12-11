@@ -89,7 +89,6 @@ CREATE TABLE IF NOT EXISTS jf_proximos (chave TEXT PRIMARY KEY, serie TEXT NOT N
 CREATE TABLE IF NOT EXISTS avisos (chave TEXT PRIMARY KEY, canal TEXT, enviado_em TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS streaming (chave TEXT PRIMARY KEY, serie TEXT NOT NULL, tmdb INTEGER, pais TEXT,
                                       provedores TEXT, atualizado_em TEXT);
-CREATE TABLE IF NOT EXISTS trakt_enviados (chave TEXT PRIMARY KEY, enviado_em TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS ix_assistidas_serie ON assistidas (serie);
 CREATE INDEX IF NOT EXISTS ix_renomeacoes_desfeito ON renomeacoes (desfeito_em);
 """
@@ -485,7 +484,7 @@ def compactar(banco):
         c.close()
 
 
-# ------------------------------------------------------------------ avisos (Telegram), streaming, Trakt, meta
+# ------------------------------------------------------------------ avisos (Telegram), streaming, meta
 def meta_ler(banco, chave):
     with conexao(banco) as c:
         r = c.execute('SELECT valor FROM meta WHERE chave = ?', (chave,)).fetchone()
@@ -523,16 +522,6 @@ def gravar_streaming(banco, serie, tmdb, pais, provedores):
     with conexao(banco) as c:
         c.execute('INSERT OR REPLACE INTO streaming (chave, serie, tmdb, pais, provedores, atualizado_em) VALUES (?,?,?,?,?,?)',
                   (serie.lower(), serie, tmdb, pais, ', '.join(provedores), agora()))
-
-
-def trakt_enviados(banco):
-    with conexao(banco) as c:
-        return {r['chave'] for r in c.execute('SELECT chave FROM trakt_enviados')}
-
-
-def marcar_trakt(banco, chaves):
-    with conexao(banco) as c:
-        c.executemany('INSERT OR REPLACE INTO trakt_enviados (chave, enviado_em) VALUES (?,?)', [(k, agora()) for k in chaves])
 
 
 def info_banco(banco):

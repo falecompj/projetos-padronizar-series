@@ -1,6 +1,6 @@
 """Agente do Controle de series: faz em segundo plano (sem janela) o que importa quando o programa esta FECHADO:
 atualizar a copia do Jellyfin, o calendario e o streaming (TMDB), baixar legendas, mandar os avisos do Telegram, o resumo semanal,
-o backup do banco, o painel/.ics e o envio ao Trakt.
+o backup do banco e o painel/.ics.
 
 Uso (o mesmo .exe/.py do programa):
     ControleSeries.exe --agente              uma rodada e sai (ideal para o Agendador de Tarefas, a cada 15 min)
@@ -20,12 +20,7 @@ import padronizar_avisos as av
 import padronizar_db as pdb
 import padronizar_extras as ext
 
-try:
-    import padronizar_trakt as trk
-except ImportError:
-    trk = None
-
-PASSOS = ('jellyfin', 'calendario', 'streaming', 'legendas', 'avisos', 'trakt')
+PASSOS = ('jellyfin', 'calendario', 'streaming', 'legendas', 'avisos')
 
 
 def _sim(v, padrao=False):
@@ -174,14 +169,8 @@ def uma_rodada(L, pasta, passos=None, log=print):
             dizer(t)
         return ''
 
-    def trakt():
-        tc = trk.trakt_cfg(envs) if trk else None
-        if not tc or not _sim(cfg.get('trakt_automatico')):
-            return ''
-        return trk.enviar_pendentes(db, tc, L.dir_cfg(pasta), pdb.ler_estado(db), pdb.ler_calendario(db))
-
     for nome, f in (('jellyfin', jellyfin), ('calendario', calendario), ('streaming', streaming), ('legendas', legendas),
-                    ('avisos', avisos), ('trakt', trakt)):
+                    ('avisos', avisos)):
         if nome in passos:
             passo(nome, f)
     return saida

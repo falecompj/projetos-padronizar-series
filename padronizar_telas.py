@@ -16,10 +16,6 @@ import padronizar_avisos as av
 import padronizar_db as pdb
 import padronizar_extras as ext
 from padronizar_cores import LARANJA, NEGRITO
-try:
-    import padronizar_trakt as trk
-except ImportError:
-    trk = None
 
 GRUPOS_SUGERIDOS = ('Eu', 'Eu e Esposa')
 
@@ -664,7 +660,7 @@ class AbaAutomacoes(_Aba):
 
 
 class AbaAvisos(_Aba):
-    """Telegram, resumo semanal, backup automatico, painel/calendario para o celular, Jellyfin (marcar visto), streaming e Trakt.
+    """Telegram, resumo semanal, backup automatico, painel/calendario para o celular, Jellyfin (marcar visto), streaming.
     As opcoes ficam no banco; chaves e caminhos ficam no .env (veja o texto da tela)."""
     DIAS = ('Segunda', 'Terca', 'Quarta', 'Quinta', 'Sexta', 'Sabado', 'Domingo')
     NOME_TAREFA = 'ControleSeriesAgente'
@@ -675,7 +671,7 @@ class AbaAvisos(_Aba):
         self.v = {'telegram_avisos': B(value=False), 'aviso_pronto': B(value=True), 'aviso_saiu': B(value=True),
                   'aviso_estreia': B(value=True), 'aviso_legenda': B(value=True), 'resumo_semanal': B(value=False),
                   'backup_automatico': B(value=False), 'gerar_painel': B(value=True), 'jellyfin_marcar_visto': B(value=True),
-                  'streaming': B(value=True), 'trakt_automatico': B(value=False)}
+                  'streaming': B(value=True)}
         self.var_dia = tk.StringVar(value='Domingo')
         self.var_hora = tk.IntVar(value=9)
         self.var_manter = tk.IntVar(value=14)
@@ -721,18 +717,12 @@ class AbaAvisos(_Aba):
         ttk.Button(bb, text='Fazer backup agora', command=self.backup_agora).pack(side='left')
         ttk.Button(bb, text='Gerar painel e calendario agora', command=lambda: self.rodar({'arquivos'}, 'Painel')).pack(side='left', padx=6)
 
-        j = ttk.LabelFrame(self, text='Jellyfin, streaming e Trakt', padding=8)
+        j = ttk.LabelFrame(self, text='Jellyfin e streaming', padding=8)
         j.pack(fill='x', pady=(8, 0))
         ttk.Checkbutton(j, text='Ao marcar "Assistida", marcar tambem como visto no Jellyfin', variable=self.v['jellyfin_marcar_visto']).grid(
             row=0, column=0, columnspan=3, sticky='w')
         ttk.Checkbutton(j, text='Mostrar onde assistir (streaming, via TMDB/JustWatch; pais em TMDB_PAIS, padrao BR)',
                         variable=self.v['streaming']).grid(row=1, column=0, columnspan=3, sticky='w')
-        ttk.Checkbutton(j, text='Enviar o que eu assistir para o Trakt (TRAKT_CLIENT_ID e TRAKT_CLIENT_SECRET no .env)',
-                        variable=self.v['trakt_automatico']).grid(row=2, column=0, columnspan=3, sticky='w')
-        bj = ttk.Frame(j)
-        bj.grid(row=3, column=0, columnspan=3, sticky='w', pady=(6, 0))
-        ttk.Button(bj, text='Conectar ao Trakt', command=self.conectar_trakt).pack(side='left')
-        ttk.Button(bj, text='Enviar historico ao Trakt agora', command=self.enviar_trakt).pack(side='left', padx=6)
 
         a = ttk.LabelFrame(self, text='Agente em segundo plano (roda mesmo com o programa fechado)', padding=8)
         a.pack(fill='x', pady=(8, 0))
@@ -765,14 +755,12 @@ class AbaAvisos(_Aba):
         self.var_hora.set(av._num(cfg.get('resumo_hora'), 9))
         self.var_manter.set(av._num(cfg.get('backup_manter'), 14))
         envs = self.logica.env_dicts(self.app.pasta)
-        chaves = ('TELEGRAM_BOT_TOKEN', 'TELEGRAM_CHAT_ID', 'EMAIL_SMTP_HOST', 'EMAIL_DESTINO', 'BACKUP_PASTA', 'TRAKT_CLIENT_ID',
-                  'TRAKT_CLIENT_SECRET', 'TMDB_API_KEY')
+        chaves = ('TELEGRAM_BOT_TOKEN', 'TELEGRAM_CHAT_ID', 'EMAIL_SMTP_HOST', 'EMAIL_DESTINO', 'BACKUP_PASTA', 'TMDB_API_KEY')
         self.var_env.set('No .env:   ' + '   |   '.join(f"{k}: {'ok' if ext.pega_env(envs, k) else 'FALTANDO'}" for k in chaves) +
                          '\n\nTELEGRAM_BOT_TOKEN: crie o bot no Telegram com @BotFather (/newbot). Mande /start para o bot e use "Descobrir meu chat id". '
                          'TELEGRAM_CHAT_ID aceita mais de um id (separados por virgula).\n'
                          'E-mail (resumo): EMAIL_SMTP_HOST, EMAIL_SMTP_PORT, EMAIL_USUARIO, EMAIL_SENHA, EMAIL_REMETENTE, EMAIL_DESTINO.   '
-                         'BACKUP_PASTA (ex.: pasta do Meu Drive); PAINEL_HTML e CALENDARIO_ICS (opcionais; padrao dentro de BACKUP_PASTA).\n'
-                         'Trakt: crie um app em trakt.tv/oauth/applications/new (Redirect uri: urn:ietf:wg:oauth:2.0:oob).')
+                         'BACKUP_PASTA (ex.: pasta do Meu Drive); PAINEL_HTML e CALENDARIO_ICS (opcionais; padrao dentro de BACKUP_PASTA).')
         self._situacao_agente()
 
     def salvar(self):
@@ -867,59 +855,6 @@ class AbaAvisos(_Aba):
             return
         db, manter = self.db, max(1, av._num(self.var_manter.get(), 14))
         self._em_segundo_plano(lambda: f'Backup gravado: {av.backup_automatico(db, destino, manter, forcar=True)}', 'Copiando o banco...')
-
-    # ---- Trakt
-    def _trakt(self):
-        if trk is None:
-            self.msg('Modulo do Trakt ausente.')
-            return None
-        tc = trk.trakt_cfg(self._envs())
-        if not tc:
-            self.msg('Defina TRAKT_CLIENT_ID e TRAKT_CLIENT_SECRET no .env (app em trakt.tv/oauth/applications/new).')
-        return tc
-
-    def conectar_trakt(self):
-        tc = self._trakt()
-        if not tc:
-            return
-        arq = trk.caminho_token(self.logica.dir_cfg(self.app.pasta))
-        self.msg('Pedindo o codigo ao Trakt...')
-
-        def tarefa():
-            try:
-                dados = trk.iniciar_dispositivo(tc)
-                self._fila.put(('codigo', dados))
-                trk.gravar_tokens(arq, trk.aguardar_dispositivo(tc, dados))
-                self._fila.put(('fim', 'Trakt conectado. Use "Enviar historico ao Trakt agora".'))
-            except Exception as e:
-                self._fila.put(('fim', f'Trakt: {e}'))
-        threading.Thread(target=tarefa, daemon=True).start()
-        self.after(300, self._esperar_trakt)
-
-    def _esperar_trakt(self):
-        try:
-            while True:
-                tipo, dado = self._fila.get_nowait()
-                if tipo == 'codigo':
-                    import webbrowser
-                    self.clipboard_clear()
-                    self.clipboard_append(dado['user_code'])
-                    webbrowser.open(dado['verification_url'])
-                    self.msg(f"Trakt: digite o codigo {dado['user_code']} em {dado['verification_url']} (copiado; a pagina abriu). Aguardando voce autorizar...")
-                else:
-                    self.msg(dado)
-                    return
-        except queue.Empty:
-            pass
-        self.after(400, self._esperar_trakt)
-
-    def enviar_trakt(self):
-        tc = self._trakt()
-        if not tc:
-            return
-        db, pasta_cfg = self.db, self.logica.dir_cfg(self.app.pasta)
-        self._em_segundo_plano(lambda: trk.enviar_pendentes(db, tc, pasta_cfg, pdb.ler_estado(db), pdb.ler_calendario(db)),
-                               'Enviando ao Trakt...')
 
     # ---- agente (tarefa agendada do Windows)
     def _comando_agente(self):

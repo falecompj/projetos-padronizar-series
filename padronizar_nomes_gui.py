@@ -38,9 +38,8 @@ except ImportError:
 try:
     import padronizar_avisos as avisos         # Telegram, resumo, backup, painel/.ics
     import controle_agente                     # rotinas em segundo plano (tambem usadas pela janela)
-    import padronizar_trakt as trakt
 except ImportError:
-    avisos = controle_agente = trakt = None
+    avisos = controle_agente = None
 try:
     import padronizar_telas
 except ImportError:      # sem tkinter (testes da logica) ou modulo ausente
@@ -738,7 +737,7 @@ class App(tk.Tk if tk else object):
 
     def _batimento(self):
         """A cada minuto avisa o agente de que a janela esta aberta (ele nao faz nada nessa hora) e, a cada 10 min, a propria
-        janela roda as rotinas em segundo plano (avisos do Telegram, resumo, backup, painel, calendario, streaming, Trakt)."""
+        janela roda as rotinas em segundo plano (avisos do Telegram, resumo, backup, painel, calendario, streaming)."""
         try:
             if controle_agente:
                 controle_agente.marcar_janela_ativa(dir_cfg(self.pasta))
@@ -750,7 +749,7 @@ class App(tk.Tk if tk else object):
 
                     def tarefa():
                         try:
-                            controle_agente.uma_rodada(sys.modules[__name__], pasta, passos={'jellyfin', 'calendario', 'streaming', 'avisos', 'trakt'},
+                            controle_agente.uma_rodada(sys.modules[__name__], pasta, passos={'jellyfin', 'calendario', 'streaming', 'avisos'},
                                                        log=lambda t: self.fila_app.put(('msg', t)))
                         finally:
                             self._rodada_ocupada = False
@@ -1921,13 +1920,12 @@ class Biblioteca(ttk.Frame if tk else object):
 
 
     def _pos_assistida(self, lista, jellyfin):
-        """Depois de marcar "Assistida" (em segundo plano): marca como visto no Jellyfin (so quando a marcacao nasceu AQUI) e envia ao Trakt."""
+        """Depois de marcar "Assistida" (em segundo plano): marca como visto no Jellyfin (so quando a marcacao nasceu AQUI)."""
         if ext is None:
             return
         pasta, envs = self.app.pasta, env_dicts(self.app.pasta)
         jf = ext.jellyfin_cfg(envs) if jellyfin and config_sim(pasta, 'jellyfin_marcar_visto', 'sim') else None
-        tc = trakt.trakt_cfg(envs) if (trakt and config_sim(pasta, 'trakt_automatico')) else None
-        if not ((jf and jf.get('usuario')) or tc):
+        if not (jf and jf.get('usuario')):
             return
         ids = {tuple(k.rsplit('|', 2)[:1]) + tuple(int(x) for x in k.rsplit('|', 2)[1:]): r.get('jf_id')
                for k, r in self.jf_eps.items() if r.get('jf_id')}
@@ -1943,11 +1941,8 @@ class Biblioteca(ttk.Frame if tk else object):
                         _ok, erros = ext.jellyfin_marcar_visto(jf, serie, t, e, usuarios, ids)
                         if erros:
                             msgs.append('Jellyfin: ' + '; '.join(erros))
-                if tc:
-                    db = banco(pasta)
-                    msgs.append(trakt.enviar_pendentes(db, tc, dir_cfg(pasta), pdb.ler_estado(db), pdb.ler_calendario(db)))
             except Exception as e:
-                msgs.append(f'Jellyfin/Trakt: {e}')
+                msgs.append(f'Jellyfin: {e}')
             if msgs:
                 fila.put(('msg', '  '.join(m for m in msgs if m)))
         threading.Thread(target=tarefa, daemon=True).start()
@@ -2021,8 +2016,6 @@ class Biblioteca(ttk.Frame if tk else object):
                                        datas.get((ext.chave_serie(ep['serie']), ep['temporada'], ep['episodio'])))
             feitos += 1 if rem else 0
             erros += er
-        if feitos:
-            self._pos_assistida(lista, jellyfin=False)             # ja esta visto no Jellyfin; so o Trakt precisa saber
         self.atualizar()
         self.var_msg.set(f'Jellyfin: {feitos} episodio(s) marcado(s) como assistido(s).  ' + self.var_msg.get())
         if erros and not auto:

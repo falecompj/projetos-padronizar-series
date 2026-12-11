@@ -169,8 +169,8 @@ Séries com status diferente de "acompanhando" não entram na busca. O último v
 
 - Pasta: `padronizar-series`
 - Repositorio: falecompj/projetos-padronizar-series
-- Arquivos versionados: 128
-- Por tipo: .bak (102), .py (14), .ps1 (4), .ico (2), .spec (2), .example (1), .gitignore (1), .md (1)
+- Arquivos versionados: 136
+- Por tipo: .bak (110), .py (14), .ps1 (4), .ico (2), .spec (2), .example (1), .gitignore (1), .md (1)
 
 ### Variaveis de ambiente (.env - apenas os nomes)
 
@@ -192,8 +192,6 @@ Séries com status diferente de "acompanhando" não entram na busca. O último v
 - `BACKUP_PASTA`
 - `PAINEL_HTML`
 - `CALENDARIO_ICS`
-- `TRAKT_CLIENT_ID`
-- `TRAKT_CLIENT_SECRET`
 
 ### Arquivos na raiz da pasta
 
@@ -220,7 +218,7 @@ Séries com status diferente de "acompanhando" não entram na busca. O último v
 
 ### Subpastas
 
-- `backups/` (106 arquivo(s))
+- `backups/` (114 arquivo(s))
 <!-- AUTO:FIM -->
 
 ## Jellyfin na aba "Para assistir"
@@ -267,7 +265,7 @@ Series que so existem no historico tambem aparecem. **Gravar valores do historic
 Nas estatisticas, nomes que so diferem em maiusculas ("NCIS New York" / "Ncis New York") contam como a mesma serie.
 
 
-## Avisos, resumo, backup, painel, streaming, Trakt e agente (Manutencao > Avisos)
+## Avisos, resumo, backup, painel, streaming e agente (Manutencao > Avisos)
 
 Opcoes na aba **Avisos**; chaves e caminhos ficam no `.env` (modelo em `.env.example`).
 
@@ -279,7 +277,6 @@ Opcoes na aba **Avisos**; chaves e caminhos ficam no `.env` (modelo em `.env.exa
 - **Painel e calendario**: `painel.html` (abre bem no celular) e `estreias.ics` (Google Agenda > Importar). Tambem em Series > *Exportar calendario (.ics)*.
 - **Jellyfin**: ao marcar "Assistida" aqui, marca como visto la (usuario e, no grupo "Eu e Esposa", tambem a esposa).
 - **Onde assistir**: provedores de streaming (TMDB/JustWatch, pais em `TMDB_PAIS`), na coluna da aba Series e no cartao "Proximo a assistir".
-- **Trakt**: login por codigo (**Conectar ao Trakt**); o que voce assiste e enviado ao Trakt (**Enviar historico ao Trakt agora**).
 - **Qualidade**: aba Qualidade mostra tambem arquivos de qualidade baixa (360p/480p/DVDRip/CAM ou muito pequenos; so aviso) e quanto
   espaco da para liberar (duplicados + ja vistos), com botao que seleciona tudo isso.
 - **Agente sem janela**: **Instalar agente** cria a tarefa `ControleSeriesAgente` (a cada 15 min, `--agente`). Com a janela aberta ele nao faz nada
