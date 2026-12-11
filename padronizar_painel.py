@@ -98,7 +98,7 @@ class AbaSeries(_Base):
         quadro.pack(fill='both', expand=True)
         self.arv = _tabela(quadro, [('serie', 'Serie', 190), ('grupo', 'Grupo', 85), ('status', 'Status', 90),
                                     ('visto', 'Ultimo visto', 85), ('prox', 'Proximo a ver', 90), ('fila', 'Na fila', 50),
-                                    ('falta', 'Faltando', 130), ('lanca', 'Proximo lancamento', 180), ('onde', 'Onde assistir', 150), ('alerta', 'Alerta', 300)], 14)
+                                    ('falta', 'Faltando', 130), ('lanca', 'Proximo lancamento', 180), ('onde', 'Onde assistir', 230), ('alerta', 'Alerta', 300)], 14)
         self.arv.quadro.pack(fill='both', expand=True)
         self.arv.bind('<<TreeviewSelect>>', self.selecionar)
         self.arv.bind('<Configure>', lambda e: self.ajustar())
@@ -137,7 +137,7 @@ class AbaSeries(_Base):
             self.arv.insert('', 'end', iid=iid, tags=(r['tag'],) if r['tag'] else (), values=(
                 r['serie'], r['grupo'], r['status'], ext.se_txt(v['s'], v['e']) if v else '-',
                 ext.se_txt(p['temporada'], p['episodio']) if p else '-', r['na_fila'], falta, r['lanca'],
-                (stream.get(r['serie'].lower()) or {}).get('provedores') or '', r['alerta']))
+                ext.provedores_curtos((stream.get(r['serie'].lower()) or {}).get('provedores') or ''), r['alerta']))
         self.ajustar()
         novos = sum(1 for r in self.linhas if r['tag'] == 'novo')
         vazios = sum(1 for r in self.linhas if r['tag'] == 'vazio')

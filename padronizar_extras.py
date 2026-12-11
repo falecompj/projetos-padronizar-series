@@ -280,6 +280,25 @@ def tmdb_pais(envs):
     return p if re.match(r'^[A-Z]{2}$', p) else 'BR'
 
 
+def provedores_curtos(texto, maximo=3):
+    """Limpa a lista de streaming para exibir: tira as variantes "... Amazon Channel", "... Apple TV channel" e "with Ads",
+    junta repetidos e mostra so os `maximo` primeiros ("A, B, C +2")."""
+    vistos, saida = set(), []
+    for nome in (texto.split(', ') if isinstance(texto, str) else list(texto or [])):
+        nome = nome.strip()
+        if not nome or re.search(r'(amazon|apple tv|roku|youtube)[a-z ]*channel$', nome, re.I):
+            continue
+        gratis = nome.endswith('(gratis)')
+        base = re.sub(r'\s*(basic|standard|premium)?\s*with ads\s*(\(gratis\))?$', '', nome, flags=re.I).strip()
+        base = base[:-len('(gratis)')].strip() if base.endswith('(gratis)') else base
+        if base.lower() in vistos:
+            continue
+        vistos.add(base.lower())
+        saida.append(base + (' (gratis)' if gratis else ''))
+    extra = len(saida) - maximo
+    return ', '.join(saida[:maximo]) + (f' +{extra}' if extra > 0 else '')
+
+
 def tmdb_provedores(tid, chave, pais='BR'):
     """Onde assistir no pais: assinatura (flatrate) e gratis/com anuncios. Dados do JustWatch via TMDB (mostrar a atribuicao).
     Devolve lista de nomes ('Pluto (gratis)' para os gratuitos)."""

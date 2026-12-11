@@ -1875,7 +1875,7 @@ class Biblioteca(ttk.Frame if tk else object):
         elif j is not None:
             ttk.Label(corpo, text='Jellyfin: legenda ' + (j['legendas'] if j.get('legendas') else 'nao encontrada'),
                       foreground=cores.CINZA_TEXTO, wraplength=larg).pack(anchor='w')
-        onde = (self.streaming.get(ep['serie'].lower()) or {}).get('provedores') if eh_proximo else ''
+        onde = ext.provedores_curtos((self.streaming.get(ep['serie'].lower()) or {}).get('provedores') or '', 4) if eh_proximo else ''
         if onde:
             ttk.Label(corpo, text='Onde assistir: ' + onde, foreground=cores.CINZA_TEXTO, wraplength=larg).pack(anchor='w')
         if eh_proximo:

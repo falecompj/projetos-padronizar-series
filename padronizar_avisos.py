@@ -411,7 +411,7 @@ def gerar_painel_html(linhas, streaming=None, agora=None):
             return ''.join(h) + f'<p class="vazio">{html.escape(vazio)}</p>'
         h.append('<ul>')
         for r in itens:
-            onde = (streaming.get(r['serie'].lower()) or {}).get('provedores')
+            onde = ext.provedores_curtos((streaming.get(r['serie'].lower()) or {}).get('provedores') or '', 5)
             h.append('<li><b>' + html.escape(r['serie']) + '</b> ' + ext.se_txt(r['t'], r['e']) +
                      (f" <span class=\"data\">estreia {html.escape(r['data'])}</span>" if r.get('data') else '') +
                      (f' <span class="onde">- {html.escape(onde)}</span>' if onde else '') +
