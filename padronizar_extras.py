@@ -737,13 +737,18 @@ def ja_vistos_no_disco(eps, ultimos):
 
 def uso_disco(pasta, eps):
     """({serie: (episodios, bytes)}, bytes totais, (total, usado, livre) do disco da pasta das series)"""
-    por = {}
+    por, nomes = {}, {}             # chave em minusculas: "NCIS New York" e "Ncis New York" sao a mesma serie
     total = 0
     for e in eps:
-        n, b = por.get(e['serie'], (0, 0))
+        k = e['serie'].lower()
+        n, b = por.get(k, (0, 0))
         tam = sum(_tam(a) for a in e['arquivos'])
-        por[e['serie']] = (n + 1, b + tam)
+        por[k] = (n + 1, b + tam)
+        nomes.setdefault(k, {}).setdefault(e['serie'], 0)
+        nomes[k][e['serie']] += 1
         total += tam
+    # nome mostrado = a grafia mais usada (empate: a que vem primeiro em ordem alfabetica, ex.: "NCIS" antes de "Ncis")
+    por = {sorted(nomes[k].items(), key=lambda kv: (-kv[1], kv[0]))[0][0]: v for k, v in por.items()}
     try:
         du = shutil.disk_usage(pasta)
         disco = (du.total, du.used, du.free)
@@ -757,10 +762,11 @@ def estatisticas(assistidos, hoje=None, meses=12):
     """assistidos = pdb.episodios_assistidos. Devolve dict: total, mes_atual, ultimos_30, series (Counter),
     por_mes [(AAAA-MM, qtd)] dos ultimos `meses` meses (em ordem), ultima_data."""
     hoje = hoje or date.today()
-    por_mes, por_serie = Counter(), Counter()
+    por_mes, por_chave, nomes = Counter(), Counter(), {}
     n30, n_mes = 0, 0
     for serie, _t, _e, dt in assistidos:
-        por_serie[serie] += 1
+        por_chave[serie.lower()] += 1                         # "NCIS New York" e "Ncis New York" = mesma serie
+        nomes[serie.lower()] = min(nomes.get(serie.lower(), serie), serie)
         d = _data(dt)
         if not d:
             continue
@@ -777,6 +783,7 @@ def estatisticas(assistidos, hoje=None, meses=12):
             ano, mes = ano - 1, 12
     lista.reverse()
     datas = [dt for _s, _t, _e, dt in assistidos if _data(dt)]
+    por_serie = Counter({nomes[k]: n for k, n in por_chave.items()})
     return {'total': len(assistidos), 'mes_atual': n_mes, 'ultimos_30': n30, 'series': por_serie,
             'por_mes': [(m, por_mes.get(m, 0)) for m in lista], 'ultima': max(datas) if datas else ''}
 
