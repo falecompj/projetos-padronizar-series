@@ -1417,9 +1417,11 @@ class JanelaLinks(tk.Toplevel if tk else object):
         sb.pack(side='right', fill='y')
         self.arv.pack(side='left', fill='both', expand=True)
         self.arv.bind('<Double-1>', lambda e: self.abrir())
+        self.arv.bind('<Button-3>', self.menu_contexto)           # botao direito: copiar o link da linha
         bt = ttk.Frame(self, padding=(10, 0, 10, 6))
         bt.pack(fill='x')
-        ttk.Button(bt, text='Copiar lista', command=lambda: self.copiar(False)).pack(side='left')
+        ttk.Button(bt, text='Copiar link', command=self.copiar_um).pack(side='left')
+        ttk.Button(bt, text='Copiar lista', command=lambda: self.copiar(False)).pack(side='left', padx=(8, 0))
         ttk.Button(bt, text='Copiar so os links', command=lambda: self.copiar(True)).pack(side='left', padx=8)
         ttk.Button(bt, text='Salvar em arquivo...', command=self.salvar).pack(side='left')
         ttk.Button(bt, text='Abrir no navegador', command=self.abrir).pack(side='left', padx=8)
@@ -1450,6 +1452,33 @@ class JanelaLinks(tk.Toplevel if tk else object):
         """Linhas selecionadas; se nada estiver selecionado, todas as que o filtro mostra."""
         sel = [self.itens[i] for i in self.arv.selection() if i in self.itens]
         return sel or [self.itens[i] for i in self.arv.get_children()]
+
+    def copiar_um(self, iid=None):
+        """Copia o link de UM episodio: o da linha clicada (botao direito) ou o da primeira selecionada."""
+        iid = iid or (self.arv.selection() or [None])[0]
+        r = self.itens.get(iid)
+        if not r:
+            self.var_msg.set('Selecione um episodio na lista para copiar o link.')
+            return
+        if not r['url']:
+            self.var_msg.set(f"{r['serie']} {ext.se_txt(r['t'], r['e'])}: sem codigo TMDB, nao ha link.")
+            return
+        self.clipboard_clear()
+        self.clipboard_append(r['url'])
+        self.var_msg.set(f"Link copiado: {r['serie']} {ext.se_txt(r['t'], r['e'])}")
+
+    def menu_contexto(self, ev):
+        iid = self.arv.identify_row(ev.y)
+        if not iid:
+            return
+        self.arv.selection_set(iid)
+        m = tk.Menu(self, tearoff=0)
+        m.add_command(label='Copiar link', command=lambda: self.copiar_um(iid))
+        m.add_command(label='Abrir no navegador', command=self.abrir)
+        try:
+            m.tk_popup(ev.x_root, ev.y_root)
+        finally:
+            m.grab_release()
 
     def copiar(self, so_url):
         texto = ext.texto_links(self._alvo(), so_url)
