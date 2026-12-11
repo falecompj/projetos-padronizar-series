@@ -169,8 +169,8 @@ Séries com status diferente de "acompanhando" não entram na busca. O último v
 
 - Pasta: `padronizar-series`
 - Repositorio: falecompj/projetos-padronizar-series
-- Arquivos versionados: 112
-- Por tipo: .bak (90), .py (11), .ps1 (4), .ico (2), .spec (2), .gitignore (1), .md (1), .txt (1)
+- Arquivos versionados: 115
+- Por tipo: .bak (93), .py (11), .ps1 (4), .ico (2), .spec (2), .gitignore (1), .md (1), .txt (1)
 
 ### Arquivos na raiz da pasta
 
@@ -193,7 +193,7 @@ Séries com status diferente de "acompanhando" não entram na busca. O último v
 
 ### Subpastas
 
-- `backups/` (94 arquivo(s))
+- `backups/` (97 arquivo(s))
 <!-- AUTO:FIM -->
 
 ## Jellyfin na aba "Para assistir"
@@ -231,3 +231,10 @@ Series pausadas/abandonadas/finalizadas (aba Series) so aparecem em "Para assist
 Todas as cores ficam em `padronizar_cores.py`: **azul** = ok / baixada / proximo a assistir, **laranja em negrito** = alerta / erro / novo / pendente,
 cinza = inativo. O verde foi removido (confunde com laranja/vermelho). Nenhuma informacao depende so da cor: sempre ha texto
 (`erro:`, `baixada:`, `>> PROXIMO A ASSISTIR`, coluna Status) ou negrito junto. Para trocar uma cor, edite so esse arquivo.
+
+## Manutencao > Ultimos vistos
+
+A tabela le o banco (`ultimos_vistos`) **e** o historico de "Assistida": vale o maior dos dois, igual as abas Series e Legendas.
+Situacao: **Informado** (digitado ali), **Pelo historico de assistidos** (veio das marcacoes) ou **Nao informado** (laranja, negrito).
+Series que so existem no historico tambem aparecem. **Gravar valores do historico** fixa na tabela tudo o que hoje so vem do historico (com backup).
+Nas estatisticas, nomes que so diferem em maiusculas ("NCIS New York" / "Ncis New York") contam como a mesma serie.

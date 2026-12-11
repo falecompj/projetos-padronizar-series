@@ -432,9 +432,9 @@ def resumo_assistidas(banco):
     """[(serie, episodios distintos, ultima temporada, ultimo episodio)]"""
     with conexao(banco) as c:
         return [(r['serie'], r['n'], r['t'], r['e']) for r in c.execute(
-            'SELECT serie, COUNT(DISTINCT temporada * 1000 + episodio) AS n, '
+            'SELECT MIN(serie) AS serie, COUNT(DISTINCT temporada * 1000 + episodio) AS n, '
             'MAX(temporada * 1000 + episodio) / 1000 AS t, MAX(temporada * 1000 + episodio) % 1000 AS e '
-            'FROM assistidas WHERE temporada IS NOT NULL GROUP BY serie ORDER BY serie COLLATE NOCASE')]
+            'FROM assistidas WHERE temporada IS NOT NULL GROUP BY lower(serie) ORDER BY lower(serie)')]
 
 
 def listar_backups(banco, limite=200):
@@ -599,8 +599,8 @@ def episodios_assistidos(banco):
     """[(serie, temporada, episodio, data da primeira marcacao)] - um por episodio (video e legenda contam uma vez)."""
     with conexao(banco) as c:
         return [(r['serie'], r['temporada'], r['episodio'], r['d']) for r in c.execute(
-            'SELECT serie, temporada, episodio, MIN(data) AS d FROM assistidas WHERE temporada IS NOT NULL '
-            'GROUP BY serie, temporada, episodio')]
+            'SELECT MIN(serie) AS serie, temporada, episodio, MIN(data) AS d FROM assistidas WHERE temporada IS NOT NULL '
+            'GROUP BY lower(serie), temporada, episodio')]      # "NCIS New York" e "Ncis New York" sao a mesma serie
 
 
 # ------------------------------------------------------------------ juntar dados de outro banco (casa <-> trabalho)

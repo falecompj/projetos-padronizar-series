@@ -246,7 +246,9 @@ class AbaUltimos(_AbaCadastro):
     def __init__(self, master, tela):
         super().__init__(master, tela)
         ttk.Label(self, text='Ultimo episodio JA ASSISTIDO de cada serie (a aba Legendas procura os episodios seguintes). '
-                             'Ao marcar "Assistida" o programa atualiza sozinho (vale o maior).', wraplength=900).pack(anchor='w')
+                             'Vale o MAIOR entre o que voce informa aqui e o historico de "Assistida" (Situacao: Informado = digitado aqui; '
+                             'Pelo historico = vem das marcacoes; use "Gravar valores do historico" para fixar na tabela).',
+                  wraplength=900).pack(anchor='w')
         self.arv = _tabela(self, [('serie', 'Serie', 380), ('ep', 'Ultimo visto', 140), ('sit', 'Situacao', 200)], 12)
         self.arv.quadro.pack(fill='both', expand=True, pady=6)
         self.arv.bind('<<TreeviewSelect>>', self.selecionar)
@@ -264,28 +266,76 @@ class AbaUltimos(_AbaCadastro):
         ttk.Button(f, text='Novo', command=self.novo).pack(side='left')
         ttk.Button(f, text='Excluir', command=self.excluir).pack(side='left', padx=6)
         ttk.Button(f, text='Adicionar series dos grupos', command=self.adicionar_series).pack(side='left', padx=(14, 0))
+        ttk.Button(f, text='Gravar valores do historico', command=self.gravar_historico).pack(side='left', padx=(6, 0))
 
     @staticmethod
     def _se(valor):
         m = re.search(r'[sS](\d{1,2})[eE](\d{1,3})', valor or '')
         return (int(m.group(1)), int(m.group(2))) if m else (0, 0)
 
+    def _historico(self):
+        """({serie minuscula: (temporada, episodio) maior ja marcado como assistido}, {serie minuscula: nome})."""
+        maior, nomes = {}, {}
+        for serie, t, e in pdb.assistidas(self.db):
+            try:
+                te = (int(t), int(e))
+            except (TypeError, ValueError):
+                continue
+            k = serie.lower()
+            nomes[k] = min(nomes.get(k, serie), serie)
+            if te > maior.get(k, (0, 0)):
+                maior[k] = te
+        return maior, nomes
+
     def recarregar(self):
         self.arv.delete(*self.arv.get_children())
         self.linhas = {}
-        for i, r in enumerate(pdb.listar(self.db, 'ultimos_vistos')):
-            t, e = self._se(r['valor'])
-            pend = (not r['ativo']) or (t, e) == (0, 0)
+        self.efetivo = {}                 # chave -> ((t, e), origem)
+        hist, nomes_hist = self._historico()
+        linhas = list(pdb.listar(self.db, 'ultimos_vistos'))
+        existentes = {r['chave'] for r in linhas}
+        for k, nome in nomes_hist.items():          # serie que so aparece no historico de assistidos
+            if k not in existentes:
+                linhas.append({'chave': k, 'serie': nome, 'valor': '', 'ativo': 0})
+        for i, r in enumerate(linhas):
+            t, e = self._se(r['valor']) if r['ativo'] else (0, 0)
+            h = hist.get(r['chave'], (0, 0))
+            if h > (t, e):
+                ef, origem = h, 'Pelo historico de assistidos'
+            elif (t, e) != (0, 0):
+                ef, origem = (t, e), 'Informado'
+            else:
+                ef, origem = (0, 0), 'Nao informado'
             iid = f'u{i}'
             self.linhas[iid] = r
-            self.arv.insert('', 'end', iid=iid, tags=('pendente',) if pend else (),
-                            values=(r['serie'], '-' if pend else f'S{t:02d}E{e:02d}', 'Nao informado' if pend else 'Informado'))
+            self.efetivo[r['chave']] = (ef, origem)
+            self.arv.insert('', 'end', iid=iid, tags=('pendente',) if ef == (0, 0) else (), values=(
+                r['serie'], '-' if ef == (0, 0) else f'S{ef[0]:02d}E{ef[1]:02d}', origem))
+        self.ajustar_colunas()
+
+    def ajustar_colunas(self):
+        from padronizar_ui import ajustar_colunas
+        ajustar_colunas(self.arv)
 
     def preencher(self, r):
-        t, e = self._se(r['valor'])
+        (t, e), _o = self.efetivo.get(r['chave'], ((0, 0), ''))
         self.var_nome.set(r['serie'])
-        self.var_t.set(t if r['ativo'] else 0)
-        self.var_e.set(e if r['ativo'] else 0)
+        self.var_t.set(t)
+        self.var_e.set(e)
+
+    def gravar_historico(self):
+        """Fixa na tabela o ultimo visto que hoje so vem do historico de assistidos (guarda backup antes)."""
+        db = self.db
+        alvo = [(r, ef) for iid, r in self.linhas.items()
+                for ef, origem in [self.efetivo[r['chave']]] if origem == 'Pelo historico de assistidos']
+        if not alvo:
+            self.msg('Nada a gravar: todos ja estao informados na tabela.')
+            return
+        pdb.backup_tabela(db, 'ultimos_vistos')
+        for r, (t, e) in alvo:
+            pdb.salvar_linha(db, 'ultimos_vistos', r['serie'], f'S{t:02d}E{e:02d}', 1, r['chave'] if r['valor'] else None)
+        self.recarregar()
+        self.msg(f'{len(alvo)} serie(s) gravada(s) com o ultimo visto do historico.')
 
     def novo(self):
         super().novo()
