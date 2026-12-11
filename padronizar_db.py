@@ -13,7 +13,7 @@ import re
 import shutil
 import sqlite3
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 
 NOME_BANCO = 'padronizar.db'
 
@@ -86,6 +86,10 @@ CREATE TABLE IF NOT EXISTS jf_episodios (chave TEXT PRIMARY KEY, serie TEXT NOT 
                                          ultima_reproducao TEXT, posicao_seg INTEGER NOT NULL DEFAULT 0, duracao_seg INTEGER NOT NULL DEFAULT 0,
                                          estreia TEXT, legendas TEXT, arquivo TEXT);
 CREATE TABLE IF NOT EXISTS jf_proximos (chave TEXT PRIMARY KEY, serie TEXT NOT NULL, temporada INTEGER, episodio INTEGER, estreia TEXT);
+CREATE TABLE IF NOT EXISTS avisos (chave TEXT PRIMARY KEY, canal TEXT, enviado_em TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS streaming (chave TEXT PRIMARY KEY, serie TEXT NOT NULL, tmdb INTEGER, pais TEXT,
+                                      provedores TEXT, atualizado_em TEXT);
+CREATE TABLE IF NOT EXISTS trakt_enviados (chave TEXT PRIMARY KEY, enviado_em TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS ix_assistidas_serie ON assistidas (serie);
 CREATE INDEX IF NOT EXISTS ix_renomeacoes_desfeito ON renomeacoes (desfeito_em);
 """
@@ -481,12 +485,62 @@ def compactar(banco):
         c.close()
 
 
+# ------------------------------------------------------------------ avisos (Telegram), streaming, Trakt, meta
+def meta_ler(banco, chave):
+    with conexao(banco) as c:
+        r = c.execute('SELECT valor FROM meta WHERE chave = ?', (chave,)).fetchone()
+    return r['valor'] if r else ''
+
+
+def meta_gravar(banco, chave, valor):
+    with conexao(banco) as c:
+        c.execute('INSERT OR REPLACE INTO meta VALUES (?, ?)', (chave, str(valor)))
+
+
+def avisos_enviados(banco):
+    with conexao(banco) as c:
+        return {r['chave'] for r in c.execute('SELECT chave FROM avisos')}
+
+
+def marcar_avisos(banco, chaves, canal='telegram'):
+    with conexao(banco) as c:
+        c.executemany('INSERT OR REPLACE INTO avisos (chave, canal, enviado_em) VALUES (?,?,?)', [(k, canal, agora()) for k in chaves])
+
+
+def limpar_avisos_antigos(banco, dias=120):
+    corte = (datetime.now() - timedelta(days=dias)).strftime('%Y-%m-%dT%H:%M:%S')
+    with conexao(banco) as c:
+        c.execute('DELETE FROM avisos WHERE enviado_em < ?', (corte,))
+
+
+def ler_streaming(banco):
+    """{serie em minusculas: {chave, serie, tmdb, pais, provedores (texto "A, B"), atualizado_em}}"""
+    with conexao(banco) as c:
+        return {r['chave']: dict(r) for r in c.execute('SELECT * FROM streaming')}
+
+
+def gravar_streaming(banco, serie, tmdb, pais, provedores):
+    with conexao(banco) as c:
+        c.execute('INSERT OR REPLACE INTO streaming (chave, serie, tmdb, pais, provedores, atualizado_em) VALUES (?,?,?,?,?,?)',
+                  (serie.lower(), serie, tmdb, pais, ', '.join(provedores), agora()))
+
+
+def trakt_enviados(banco):
+    with conexao(banco) as c:
+        return {r['chave'] for r in c.execute('SELECT chave FROM trakt_enviados')}
+
+
+def marcar_trakt(banco, chaves):
+    with conexao(banco) as c:
+        c.executemany('INSERT OR REPLACE INTO trakt_enviados (chave, enviado_em) VALUES (?,?)', [(k, agora()) for k in chaves])
+
+
 def info_banco(banco):
     """dict: tamanho (bytes), linhas por tabela, resumo da migracao."""
     with conexao(banco) as c:
         n = {t: c.execute(f'SELECT COUNT(*) FROM {t}').fetchone()[0] for t in
              ('config', 'grupos', 'excecoes', 'ultimos_vistos', 'renomeacoes', 'assistidas', 'legendas_estado', 'backups_texto',
-              'series_info', 'calendario', 'legenda_auto', 'jf_series', 'jf_episodios')}
+              'series_info', 'calendario', 'legenda_auto', 'jf_series', 'jf_episodios', 'avisos', 'streaming')}
         m = c.execute("SELECT valor FROM meta WHERE chave = 'migrado_arquivos'").fetchone()
     return {'tamanho': os.path.getsize(banco) if os.path.exists(banco) else 0, 'linhas': n, 'migrado_em': m['valor'] if m else ''}
 

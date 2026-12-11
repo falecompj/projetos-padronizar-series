@@ -169,11 +169,36 @@ Séries com status diferente de "acompanhando" não entram na busca. O último v
 
 - Pasta: `padronizar-series`
 - Repositorio: falecompj/projetos-padronizar-series
-- Arquivos versionados: 116
-- Por tipo: .bak (94), .py (11), .ps1 (4), .ico (2), .spec (2), .gitignore (1), .md (1), .txt (1)
+- Arquivos versionados: 128
+- Por tipo: .bak (102), .py (14), .ps1 (4), .ico (2), .spec (2), .example (1), .gitignore (1), .md (1)
+
+### Variaveis de ambiente (.env - apenas os nomes)
+
+- `TMDB_API_KEY`
+- `JELLYFIN_URL`
+- `JELLYFIN_API_KEY`
+- `JELLYFIN_USUARIO`
+- `JELLYFIN_USUARIO_ESPOSA`
+- `TMDB_PAIS`
+- `TELEGRAM_BOT_TOKEN`
+- `TELEGRAM_CHAT_ID`
+- `EMAIL_SMTP_HOST`
+- `EMAIL_SMTP_PORT`
+- `EMAIL_SEGURANCA`
+- `EMAIL_USUARIO`
+- `EMAIL_SENHA`
+- `EMAIL_REMETENTE`
+- `EMAIL_DESTINO`
+- `BACKUP_PASTA`
+- `PAINEL_HTML`
+- `CALENDARIO_ICS`
+- `TRAKT_CLIENT_ID`
+- `TRAKT_CLIENT_SECRET`
 
 ### Arquivos na raiz da pasta
 
+- `.env.example`
+- `controle_agente.py`
 - `ControleSeries.spec`
 - `gerar_exes.ps1`
 - `icone.ico`
@@ -181,19 +206,21 @@ Séries com status diferente de "acompanhando" não entram na busca. O último v
 - `legendas_client.py`
 - `legendas_serie.py`
 - `mover_para_projetos.ps1`
+- `padronizar_avisos.py`
 - `padronizar_cores.py`
 - `padronizar_db.py`
 - `padronizar_extras.py`
 - `padronizar_nomes_gui.py`
 - `padronizar_painel.py`
 - `padronizar_telas.py`
+- `padronizar_trakt.py`
 - `padronizar_ui.py`
 - `PadronizarSeries.spec`
 - `requirements.txt`
 
 ### Subpastas
 
-- `backups/` (98 arquivo(s))
+- `backups/` (106 arquivo(s))
 <!-- AUTO:FIM -->
 
 ## Jellyfin na aba "Para assistir"
@@ -238,3 +265,22 @@ A tabela le o banco (`ultimos_vistos`) **e** o historico de "Assistida": vale o 
 Situacao: **Informado** (digitado ali), **Pelo historico de assistidos** (veio das marcacoes) ou **Nao informado** (laranja, negrito).
 Series que so existem no historico tambem aparecem. **Gravar valores do historico** fixa na tabela tudo o que hoje so vem do historico (com backup).
 Nas estatisticas, nomes que so diferem em maiusculas ("NCIS New York" / "Ncis New York") contam como a mesma serie.
+
+
+## Avisos, resumo, backup, painel, streaming, Trakt e agente (Manutencao > Avisos)
+
+Opcoes na aba **Avisos**; chaves e caminhos ficam no `.env` (modelo em `.env.example`).
+
+- **Telegram**: avisa episodio pronto para assistir, episodio que saiu, estreia hoje/amanha e legenda baixada. Cada item e avisado uma unica vez
+  (tabela `avisos`). Ao ligar pela 1a vez, o que ja existe vira "conhecido" (sem inundar o celular). Crie o bot no @BotFather, mande /start
+  e use **Descobrir meu chat id**. **Testar Telegram** confirma.
+- **Resumo semanal** (Telegram e/ou e-mail): dia e hora a escolher; ao ligar nao envia na hora.
+- **Backup automatico** do banco, 1 por dia, em `BACKUP_PASTA` (ex.: Meu Drive), mantendo as N mais novas.
+- **Painel e calendario**: `painel.html` (abre bem no celular) e `estreias.ics` (Google Agenda > Importar). Tambem em Series > *Exportar calendario (.ics)*.
+- **Jellyfin**: ao marcar "Assistida" aqui, marca como visto la (usuario e, no grupo "Eu e Esposa", tambem a esposa).
+- **Onde assistir**: provedores de streaming (TMDB/JustWatch, pais em `TMDB_PAIS`), na coluna da aba Series e no cartao "Proximo a assistir".
+- **Trakt**: login por codigo (**Conectar ao Trakt**); o que voce assiste e enviado ao Trakt (**Enviar historico ao Trakt agora**).
+- **Qualidade**: aba Qualidade mostra tambem arquivos de qualidade baixa (360p/480p/DVDRip/CAM ou muito pequenos; so aviso) e quanto
+  espaco da para liberar (duplicados + ja vistos), com botao que seleciona tudo isso.
+- **Agente sem janela**: **Instalar agente** cria a tarefa `ControleSeriesAgente` (a cada 15 min, `--agente`). Com a janela aberta ele nao faz nada
+  (a janela roda as mesmas rotinas a cada 10 min). Log em `_Organizador\agente.log`. Instale em um unico PC, para nao duplicar avisos.

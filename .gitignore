@@ -29,3 +29,6 @@ node_modules/
 # Configuracao e logs pessoais do programa
 _Organizador/
 *.db
+trakt_token.json
+gui_ativa.txt
+agente.trava

@@ -274,6 +274,62 @@ def atualizar_calendario(banco, nomes, chave, estado, parar=None, progresso=None
     return ok, erros, novos
 
 
+def tmdb_pais(envs):
+    """Pais (2 letras) para 'onde assistir' (TMDB_PAIS no .env; padrao BR)."""
+    p = pega_env(envs, 'TMDB_PAIS').upper()
+    return p if re.match(r'^[A-Z]{2}$', p) else 'BR'
+
+
+def tmdb_provedores(tid, chave, pais='BR'):
+    """Onde assistir no pais: assinatura (flatrate) e gratis/com anuncios. Dados do JustWatch via TMDB (mostrar a atribuicao).
+    Devolve lista de nomes ('Pluto (gratis)' para os gratuitos)."""
+    r = ((_tmdb(f'/tv/{tid}/watch/providers', chave) or {}).get('results') or {}).get(pais) or {}
+    nomes = [p.get('provider_name') for p in r.get('flatrate') or [] if p.get('provider_name')]
+    for tipo in ('free', 'ads'):
+        for p in r.get(tipo) or []:
+            n = p.get('provider_name')
+            if n and f'{n} (gratis)' not in nomes and n not in nomes:
+                nomes.append(f'{n} (gratis)')
+    return nomes
+
+
+def tmdb_id_da_serie(nome, estado, cal, chave):
+    est = (estado or {}).get(nome.lower()) or {}
+    return est.get('tmdb') or (cal or {}).get(nome.lower(), {}).get('tmdb') or tmdb_achar_serie(nome, chave)
+
+
+def streaming_velho(atualizado_em, dias=7, agora=None):
+    if not atualizado_em:
+        return True
+    try:
+        return (agora or datetime.now()) - datetime.strptime(atualizado_em, '%Y-%m-%dT%H:%M:%S') > timedelta(days=dias)
+    except ValueError:
+        return True
+
+
+def atualizar_streaming(banco, nomes, chave, estado, cal, pais='BR', dias=7, parar=None):
+    """Atualiza a tabela streaming das series cujo dado tem mais de `dias` dias. Devolve (atualizadas, erros[(nome, texto)])."""
+    atual = pdb.ler_streaming(banco)
+    ok, erros = 0, []
+    for nome in nomes:
+        if parar and parar():
+            break
+        ant = atual.get(nome.lower())
+        if ant and ant.get('pais') == pais and not streaming_velho(ant.get('atualizado_em'), dias):
+            continue
+        try:
+            tid = tmdb_id_da_serie(nome, estado, cal, chave)
+            if not tid:
+                continue
+            pdb.gravar_streaming(banco, nome, tid, pais, tmdb_provedores(tid, chave, pais))
+            ok += 1
+        except ErroExterno as e:
+            erros.append((nome, str(e)))
+            if 'HTTP 401' in str(e):
+                break
+    return ok, erros
+
+
 def ultimo_lancado(c, hoje=None):
     """(temporada, episodio) do ultimo episodio JA LANCADO segundo o calendario (TMDB); None se nao ha calendario.
     Se a data do "proximo" ja passou (calendario velho), o proximo conta como lancado."""
@@ -328,6 +384,42 @@ def jellyfin_atualizar_biblioteca(cfg):
 
 def jellyfin_usuarios(cfg):
     return [(u.get('Id'), u.get('Name') or '') for u in (_jf(cfg, 'GET', '/Users') or [])]
+
+
+def jellyfin_marcar_visto(cfg, serie, temporada, episodio, usuarios=None, ids_cache=None):
+    """Marca o episodio como visto no Jellyfin para cada usuario de `usuarios` (padrao: JELLYFIN_USUARIO).
+    ids_cache = {(chave_serie, t, e): id do episodio} se ja souber; senao procura pelo nome da serie.
+    Devolve (marcados[nomes], erros[texto])."""
+    usuarios = usuarios or [cfg['usuario']]
+    mapa = {n.lower(): i for i, n in jellyfin_usuarios(cfg)}
+    marcados, erros = [], []
+    eid = (ids_cache or {}).get((chave_serie(serie), int(temporada), int(episodio)))
+    for nome in usuarios:
+        uid = mapa.get((nome or '').lower())
+        if not uid:
+            erros.append(f'usuario "{nome}" nao existe no Jellyfin')
+            continue
+        try:
+            id_ep = eid
+            if not id_ep:
+                for sr in (_jf(cfg, 'GET', f'/Users/{uid}/Items', Recursive='true', IncludeItemTypes='Series',
+                               SearchTerm=serie, Limit=20) or {}).get('Items') or []:
+                    if chave_serie(sr.get('Name')) != chave_serie(serie):
+                        continue
+                    for it in (_jf(cfg, 'GET', f"/Shows/{sr['Id']}/Episodes", userId=uid) or {}).get('Items') or []:
+                        if it.get('ParentIndexNumber') == int(temporada) and it.get('IndexNumber') == int(episodio):
+                            id_ep = it.get('Id')
+                            break
+                    if id_ep:
+                        break
+            if not id_ep:
+                erros.append(f'{nome}: episodio nao encontrado no Jellyfin')
+                continue
+            _jf(cfg, 'POST', f'/Users/{uid}/PlayedItems/{id_ep}')
+            marcados.append(nome)
+        except ErroExterno as e:
+            erros.append(f'{nome}: {e}')
+    return marcados, erros
 
 
 def testar_jellyfin(cfg):
@@ -718,6 +810,26 @@ def duplicados(eps):
         ordem = sorted(vids, key=lambda a: (-_tam(a), pref.get(os.path.splitext(a)[1].lower(), 9)))
         saida.append({'serie': e['serie'], 'ep': se_txt(e['temporada'], e['episodio']),
                       'manter': (ordem[0], _tam(ordem[0])), 'remover': [(a, _tam(a)) for a in ordem[1:]]})
+    return saida
+
+
+def qualidade_baixa(eps, minimo_mb=120):
+    """Videos de qualidade baixa, so pelo NOME do arquivo (360p/480p/576p, DVDRip, CAM, HDCAM, Telesync) ou por serem
+    muito pequenos (menos de `minimo_mb` MB, o que num episodio costuma ser 480p ou pior). Nao abre o video.
+    [{serie, ep, arquivo, motivo, tamanho}]"""
+    padrao = re.compile(r'(?<![0-9])(360p|480p|576p)(?![0-9])|[. _\-](dvdrip|camrip|hdcam|telesync|hdts|cam)(?=[. _\-]|$)', re.I)
+    saida = []
+    for e in eps:
+        if not e.get('tem_video') or e.get('baixando'):
+            continue
+        for a in e['arquivos']:
+            if os.path.splitext(a)[1].lower() not in VIDEOS:
+                continue
+            tam = _tam(a)
+            m = padrao.search(os.path.splitext(os.path.basename(a))[0])
+            motivo = m.group(0).strip(' ._-').upper() if m else (f'so {tamanho_humano(tam)}' if 0 < tam < minimo_mb * 1048576 else '')
+            if motivo:
+                saida.append({'serie': e['serie'], 'ep': se_txt(e['temporada'], e['episodio']), 'arquivo': a, 'motivo': motivo, 'tamanho': tam})
     return saida
 
 

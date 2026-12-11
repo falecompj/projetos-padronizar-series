@@ -36,6 +36,12 @@ try:
 except ImportError:
     ext = None
 try:
+    import padronizar_avisos as avisos         # Telegram, resumo, backup, painel/.ics
+    import controle_agente                     # rotinas em segundo plano (tambem usadas pela janela)
+    import padronizar_trakt as trakt
+except ImportError:
+    avisos = controle_agente = trakt = None
+try:
     import padronizar_telas
 except ImportError:      # sem tkinter (testes da logica) ou modulo ausente
     padronizar_telas = None
@@ -727,6 +733,31 @@ class App(tk.Tk if tk else object):
             self._job = self.after(max(5, self.var_seg.get()) * 1000, self.ciclo_monitor)
         self.after(500, self._drenar_app)
         self.after(3000, self._inicio_painel)
+        self._rodada_ocupada = False
+        self.after(5000, self._batimento)
+
+    def _batimento(self):
+        """A cada minuto avisa o agente de que a janela esta aberta (ele nao faz nada nessa hora) e, a cada 10 min, a propria
+        janela roda as rotinas em segundo plano (avisos do Telegram, resumo, backup, painel, calendario, streaming, Trakt)."""
+        try:
+            if controle_agente:
+                controle_agente.marcar_janela_ativa(dir_cfg(self.pasta))
+                agora = time.time()
+                if agora - getattr(self, '_rodada_ultima', 0) >= 600 and not self._rodada_ocupada:
+                    self._rodada_ultima = agora
+                    self._rodada_ocupada = True
+                    pasta = self.pasta
+
+                    def tarefa():
+                        try:
+                            controle_agente.uma_rodada(sys.modules[__name__], pasta, passos={'jellyfin', 'calendario', 'streaming', 'avisos', 'trakt'},
+                                                       log=lambda t: self.fila_app.put(('msg', t)))
+                        finally:
+                            self._rodada_ocupada = False
+                    threading.Thread(target=tarefa, daemon=True).start()
+        except Exception:
+            registrar_erro(self.pasta, 'batimento', traceback.format_exc())
+        self.after(60000, self._batimento)
 
     def ao_trocar_aba(self, _evento=None):
         atual = self.abas.select()           # ao abrir a aba, le a pasta/banco de novo
@@ -773,9 +804,25 @@ class App(tk.Tk if tk else object):
                     if baixadas:
                         self.rescan_jellyfin()
                         self.biblioteca.atualizar()
+                        self._avisar_legendas(baixadas)
         except queue.Empty:
             pass
         self.after(500, self._drenar_app)
+
+    def _avisar_legendas(self, baixadas):
+        """Telegram: 'legenda baixada' (em segundo plano; sem Telegram configurado, nao faz nada)."""
+        if avisos is None:
+            return
+        pasta = self.pasta
+
+        def tarefa():
+            try:
+                t = avisos.avisar_legendas(banco(pasta), env_dicts(pasta), baixadas)
+                if t:
+                    self.fila_app.put(('msg', t))
+            except Exception as e:
+                self.fila_app.put(('msg', f'Aviso de legenda nao enviado: {e}'))
+        threading.Thread(target=tarefa, daemon=True).start()
 
     def rescan_jellyfin(self):
         """Pede ao Jellyfin para atualizar a biblioteca (segundo plano; no maximo uma vez a cada 20 s)."""
@@ -1560,6 +1607,7 @@ class Biblioteca(ttk.Frame if tk else object):
         self.app = app
         self.eps = []
         self.jf_series, self.jf_eps, self.jf_prox, self.jf_nao_idx, self.jf_por_arquivo = {}, {}, {}, set(), {}
+        self.streaming = {}
         self.posters, self._imgs = {}, {}
         self._jf_atu_ocupado = False
         self._jf_atu_fila = queue.Queue()
@@ -1650,8 +1698,9 @@ class Biblioteca(ttk.Frame if tk else object):
             for p in pdb.ler_jf_proximos(db):
                 prox.setdefault(ck(p['serie']), p)
             self.jf_prox = prox
+            self.streaming = pdb.ler_streaming(db)
         except Exception:
-            self.jf_series, self.jf_eps, self.jf_prox, self.jf_por_arquivo = {}, {}, {}, {}
+            self.jf_series, self.jf_eps, self.jf_prox, self.jf_por_arquivo, self.streaming = {}, {}, {}, {}, {}
         self.posters = {}
         for k, sr in self.jf_series.items():
             if sr.get('jf_id') and sr.get('poster_tag'):
@@ -1827,6 +1876,9 @@ class Biblioteca(ttk.Frame if tk else object):
         elif j is not None:
             ttk.Label(corpo, text='Jellyfin: legenda ' + (j['legendas'] if j.get('legendas') else 'nao encontrada'),
                       foreground=cores.CINZA_TEXTO, wraplength=larg).pack(anchor='w')
+        onde = (self.streaming.get(ep['serie'].lower()) or {}).get('provedores') if eh_proximo else ''
+        if onde:
+            ttk.Label(corpo, text='Onde assistir: ' + onde, foreground=cores.CINZA_TEXTO, wraplength=larg).pack(anchor='w')
         if eh_proximo:
             pr = self.jf_prox.get(ext.chave_serie(ep['serie']))
             if pr and pr.get('estreia'):
@@ -1859,12 +1911,46 @@ class Biblioteca(ttk.Frame if tk else object):
                 var.set(False)
                 return
         removidos, erros = remover_episodio(self.app.pasta, ep, lixeira)
+        if removidos:
+            self._pos_assistida([ep], jellyfin=True)
         self.atualizar()
         resumo = f"{ep['serie']} T{ep['temporada']:02d}E{ep['episodio']:02d}: {len(removidos)} arquivo(s) removido(s)."
         self.var_msg.set(resumo + '  ' + self.var_msg.get())
         if erros:
             messagebox.showwarning('Alguns arquivos nao foram removidos', '\n'.join(erros))
 
+
+    def _pos_assistida(self, lista, jellyfin):
+        """Depois de marcar "Assistida" (em segundo plano): marca como visto no Jellyfin (so quando a marcacao nasceu AQUI) e envia ao Trakt."""
+        if ext is None:
+            return
+        pasta, envs = self.app.pasta, env_dicts(self.app.pasta)
+        jf = ext.jellyfin_cfg(envs) if jellyfin and config_sim(pasta, 'jellyfin_marcar_visto', 'sim') else None
+        tc = trakt.trakt_cfg(envs) if (trakt and config_sim(pasta, 'trakt_automatico')) else None
+        if not ((jf and jf.get('usuario')) or tc):
+            return
+        ids = {tuple(k.rsplit('|', 2)[:1]) + tuple(int(x) for x in k.rsplit('|', 2)[1:]): r.get('jf_id')
+               for k, r in self.jf_eps.items() if r.get('jf_id')}
+        itens = [(e['serie'], e['temporada'], e['episodio'], e.get('grupo')) for e in lista]
+        fila = self.app.fila_app
+
+        def tarefa():
+            msgs = []
+            try:
+                if jf and jf.get('usuario'):
+                    for serie, t, e, grupo in itens:
+                        usuarios = [jf['usuario']] + ([jf['esposa']] if grupo == 'Eu e Esposa' and jf.get('esposa') else [])
+                        _ok, erros = ext.jellyfin_marcar_visto(jf, serie, t, e, usuarios, ids)
+                        if erros:
+                            msgs.append('Jellyfin: ' + '; '.join(erros))
+                if tc:
+                    db = banco(pasta)
+                    msgs.append(trakt.enviar_pendentes(db, tc, dir_cfg(pasta), pdb.ler_estado(db), pdb.ler_calendario(db)))
+            except Exception as e:
+                msgs.append(f'Jellyfin/Trakt: {e}')
+            if msgs:
+                fila.put(('msg', '  '.join(m for m in msgs if m)))
+        threading.Thread(target=tarefa, daemon=True).start()
 
     # ---- Jellyfin: o que ele ja marcou como visto vira "Assistida" aqui
     def sync_jellyfin(self, auto=False):
@@ -1935,6 +2021,8 @@ class Biblioteca(ttk.Frame if tk else object):
                                        datas.get((ext.chave_serie(ep['serie']), ep['temporada'], ep['episodio'])))
             feitos += 1 if rem else 0
             erros += er
+        if feitos:
+            self._pos_assistida(lista, jellyfin=False)             # ja esta visto no Jellyfin; so o Trakt precisa saber
         self.atualizar()
         self.var_msg.set(f'Jellyfin: {feitos} episodio(s) marcado(s) como assistido(s).  ' + self.var_msg.get())
         if erros and not auto:
@@ -1982,6 +2070,8 @@ def pasta_das_series():
 
 
 def main():
+    if '--agente' in sys.argv:                         # modo sem janela (Agendador de Tarefas): ver controle_agente.py
+        sys.exit(controle_agente.principal(sys.modules[__name__], sys.argv))
     pasta = pasta_das_series()
     try:
         migrar_organizador(pasta)

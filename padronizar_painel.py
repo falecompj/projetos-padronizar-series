@@ -11,6 +11,7 @@ import tkinter as tk
 from datetime import datetime
 from tkinter import filedialog, messagebox, ttk
 
+import padronizar_avisos as av
 import padronizar_db as pdb
 import padronizar_extras as ext
 from padronizar_cores import AZUL, CINZA, LARANJA, NEGRITO
@@ -84,6 +85,7 @@ class AbaSeries(_Base):
         ttk.Button(barra, text='Atualizar', command=self.recarregar).pack(side='left')
         self.btn_cal = ttk.Button(barra, text='Atualizar calendario (TMDB)', command=lambda: self.atualizar_calendario())
         self.btn_cal.pack(side='left', padx=6)
+        ttk.Button(barra, text='Exportar calendario (.ics)...', command=self.exportar_ics).pack(side='left')
         self.var_ajusta = tk.BooleanVar(value=True)
         ttk.Checkbutton(barra, text='Ajustar colunas a janela', variable=self.var_ajusta, command=self.ajustar).pack(side='left', padx=(10, 0))
         self.var_alertas = tk.StringVar()
@@ -96,7 +98,7 @@ class AbaSeries(_Base):
         quadro.pack(fill='both', expand=True)
         self.arv = _tabela(quadro, [('serie', 'Serie', 190), ('grupo', 'Grupo', 85), ('status', 'Status', 90),
                                     ('visto', 'Ultimo visto', 85), ('prox', 'Proximo a ver', 90), ('fila', 'Na fila', 50),
-                                    ('falta', 'Faltando', 130), ('lanca', 'Proximo lancamento', 180), ('alerta', 'Alerta', 300)], 14)
+                                    ('falta', 'Faltando', 130), ('lanca', 'Proximo lancamento', 180), ('onde', 'Onde assistir', 150), ('alerta', 'Alerta', 300)], 14)
         self.arv.quadro.pack(fill='both', expand=True)
         self.arv.bind('<<TreeviewSelect>>', self.selecionar)
         self.arv.bind('<Configure>', lambda e: self.ajustar())
@@ -119,6 +121,7 @@ class AbaSeries(_Base):
             series = L.todas_series(self.app.pasta, eps)
             db = self.db
             info, cal = pdb.ler_series_info(db), pdb.ler_calendario(db)
+            stream = pdb.ler_streaming(db)
             ultimos = L.ler_ultimos_vistos(self.app.pasta, eps)
         except OSError as e:
             self.var_msg.set(f'Erro ao ler a pasta: {e}')
@@ -133,7 +136,8 @@ class AbaSeries(_Base):
             falta = ', '.join(ext.se_txt(t, e) for t, e in r['faltando'][:4]) + (' ...' if len(r['faltando']) > 4 else '')
             self.arv.insert('', 'end', iid=iid, tags=(r['tag'],) if r['tag'] else (), values=(
                 r['serie'], r['grupo'], r['status'], ext.se_txt(v['s'], v['e']) if v else '-',
-                ext.se_txt(p['temporada'], p['episodio']) if p else '-', r['na_fila'], falta, r['lanca'], r['alerta']))
+                ext.se_txt(p['temporada'], p['episodio']) if p else '-', r['na_fila'], falta, r['lanca'],
+                (stream.get(r['serie'].lower()) or {}).get('provedores') or '', r['alerta']))
         self.ajustar()
         novos = sum(1 for r in self.linhas if r['tag'] == 'novo')
         vazios = sum(1 for r in self.linhas if r['tag'] == 'vazio')
@@ -210,13 +214,44 @@ class AbaSeries(_Base):
         estado = pdb.ler_estado(db)
         self.ocupado = True
         self.btn_cal.configure(state='disabled')
-        threading.Thread(target=self._trabalho_calendario, args=(db, nomes, chave, estado), daemon=True).start()
+        pais, com_stream = ext.tmdb_pais(self.envs()), av._sim(pdb.ler_dict(db, 'config').get('streaming'), True)
+        threading.Thread(target=self._trabalho_calendario, args=(db, nomes, chave, estado, pais, com_stream), daemon=True).start()
         self.after(200, self._drenar)
 
-    def _trabalho_calendario(self, db, nomes, chave, estado):
+    def exportar_ics(self):
+        """Grava um .ics com as estreias conhecidas (importe no Google Agenda: Configuracoes > Importar)."""
+        try:
+            _db, _eps, linhas = av.levantar(self.logica, self.app.pasta)
+        except OSError as e:
+            self.var_msg.set(f'Erro ao ler a pasta: {e}')
+            return
+        n = sum(1 for r in linhas if r['tipo'] == ext.TIPO_FUTURO and r.get('data'))
+        if not n:
+            self.var_msg.set('Nenhuma estreia conhecida: atualize o calendario (TMDB) primeiro.')
+            return
+        pasta = ext.pega_env(self.envs(), 'BACKUP_PASTA')
+        destino = filedialog.asksaveasfilename(parent=self, title='Salvar calendario de estreias', defaultextension='.ics',
+                                               initialfile='estreias.ics', initialdir=pasta if pasta and os.path.isdir(pasta) else None,
+                                               filetypes=[('Calendario (.ics)', '*.ics')])
+        if not destino:
+            return
+        try:
+            with open(destino, 'w', encoding='utf-8', newline='') as f:
+                f.write(av.gerar_ics(linhas))
+        except OSError as e:
+            messagebox.showerror('Salvar', str(e), parent=self)
+            return
+        self.var_msg.set(f'{n} estreia(s) gravada(s) em {destino}. No Google Agenda: Configuracoes > Importar e exportar > Importar.')
+
+    def _trabalho_calendario(self, db, nomes, chave, estado, pais='BR', com_stream=True):
         try:
             ok, erros, novos = ext.atualizar_calendario(
                 db, nomes, chave, estado, progresso=lambda n, t, nome: self.fila.put(('prog', n, t, nome)))
+            if com_stream:
+                try:
+                    ext.atualizar_streaming(db, nomes, chave, estado, pdb.ler_calendario(db), pais)
+                except ext.ErroExterno:
+                    pass
             if novos:
                 pdb.gravar_estado(db, novos)
             self.fila.put(('fim', ok, erros))
@@ -359,6 +394,7 @@ class AbaQualidade(_Base):
         ttk.Button(barra2, text='sem legenda', command=lambda: self.selecionar_tipo('Sem legenda')).pack(side='left', padx=6)
         ttk.Button(barra2, text='duplicados', command=lambda: self.selecionar_tipo('Duplicado')).pack(side='left')
         ttk.Button(barra2, text='ja vistos', command=lambda: self.selecionar_tipo('Ja visto')).pack(side='left', padx=6)
+        ttk.Button(barra2, text='liberar espaco (duplicados + ja vistos)', command=self.selecionar_espaco).pack(side='left')
         ttk.Label(self, text='Faltando: um episodio por linha (buracos entre o proximo a ver e o ultimo que esta na pasta); da para baixar a legenda '
                              'mesmo sem o video (ela fica na pasta da serie com o nome padrao) e usar Copiar nome para nomear o video quando chegar. Sem legenda: video pronto sem .srt '
                              '(selecione e use Baixar legenda: tenta o Legendas.net e, se nao achar, o SubDL; precisa de LEGENDAS_EMAIL/LEGENDAS_SENHA e/ou SUBDL_API_KEY no .env). Duplicado: mais de um video do '
@@ -430,12 +466,18 @@ class AbaQualidade(_Base):
                 'manter: ' + os.path.basename(d['manter'][0]) + ' (' + ext.tamanho_humano(d['manter'][1]) + ')  |  remover: ' +
                 ', '.join(os.path.basename(a) for a, _t in d['remover']),
                 sum(t for _a, t in d['remover']), [a for a, _t in d['remover']], 'vazio')
+        for q in ext.qualidade_baixa(eps):
+            add('Qualidade', q['serie'], q['ep'], f"{q['motivo']}: {os.path.basename(q['arquivo'])} (so aviso: nada e removido sozinho)",
+                q['tamanho'], [], '')
         vistos = ext.ja_vistos_no_disco(eps, ultimos)
         for v in vistos:
             add('Ja visto', v['serie'], v['ep'], f"ultimo visto {v['visto']}; arquivos: " +
                 ', '.join(os.path.basename(a) for a in v['arquivos']), v['tamanho'], v['arquivos'], 'inativa')
+        baixa = sum(1 for v in self.itens.values() if v['tipo'] == 'Qualidade')
+        libera = sum(t for d in dups for _a, t in d['remover']) + sum(v['tamanho'] for v in vistos)
         self.var_msg.set(f'{faltas} episodio(s) faltando, {len(sem_leg)} sem legenda, {len(dups)} duplicado(s), '
-                         f'{len(vistos)} ja visto(s) no disco.  Verificado as {datetime.now():%H:%M:%S}.')
+                         f'{len(vistos)} ja visto(s) no disco, {baixa} de qualidade baixa.  Da para liberar {ext.tamanho_humano(libera)} '
+                         f'(duplicados + ja vistos).  Verificado as {datetime.now():%H:%M:%S}.')
 
     # ---- baixar legendas dos episodios selecionados (Legendas.net, em segundo plano)
     def baixar_legendas(self):
@@ -512,6 +554,11 @@ class AbaQualidade(_Base):
         dica = {'Faltando': 'Use Baixar legenda ou Copiar nome.', 'Sem legenda': 'Use Baixar legenda.'}.get(
             tipo, 'Clique em Remover selecionados para apagar.')
         self.var_msg.set(f'{len(ids)} linha(s) "{tipo}" selecionada(s). {dica}')
+
+    def selecionar_espaco(self):
+        ids = [i for i, v in self.itens.items() if v['tipo'] in ('Duplicado', 'Ja visto')]
+        self.arv.selection_set(ids)
+        self.var_msg.set(f'{len(ids)} linha(s) selecionada(s) (duplicados + ja vistos). Confira e clique em Remover selecionados.')
 
     def copiar_nome(self):
         """Copia para a area de transferencia o nome padrao do episodio (sem extensao), um por linha."""

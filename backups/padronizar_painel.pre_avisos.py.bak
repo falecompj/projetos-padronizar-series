@@ -1,0 +1,607 @@
+"""Abas novas do Padronizar series: 'Series' (painel por serie: proximo episodio, calendario, alertas, status),
+'Estatisticas' (o que ja foi visto, uso de disco) e 'Qualidade' (episodios faltando, duplicados, ja vistos ainda no disco),
+mais o dialogo de ajuste de sincronia de legenda. So tkinter da biblioteca padrao; a logica esta em padronizar_extras.py.
+
+`app` = janela principal (.pasta, .biblioteca, .definir_alertas); `logica` = modulo padronizar_nomes_gui.
+Cores pensadas para daltonismo (laranja e azul) e sempre acompanhadas de texto."""
+import os
+import queue
+import threading
+import tkinter as tk
+from datetime import datetime
+from tkinter import filedialog, messagebox, ttk
+
+import padronizar_db as pdb
+import padronizar_extras as ext
+from padronizar_cores import AZUL, CINZA, LARANJA, NEGRITO
+from padronizar_ui import ajustar_colunas
+
+
+def _tabela(master, colunas, altura=10, multiplo=False):
+    """Treeview com barra de rolagem. colunas = [(id, titulo, largura)]. O frame fica em .quadro."""
+    quadro = ttk.Frame(master)
+    arv = ttk.Treeview(quadro, columns=[c[0] for c in colunas], show='headings', height=altura,
+                       selectmode='extended' if multiplo else 'browse')
+    for cid, titulo, larg in colunas:
+        arv.heading(cid, text=titulo)
+        arv.column(cid, width=larg, anchor='w')
+    sb = ttk.Scrollbar(quadro, orient='vertical', command=arv.yview)
+    sbx = ttk.Scrollbar(quadro, orient='horizontal', command=arv.xview)
+    arv.configure(yscrollcommand=sb.set, xscrollcommand=sbx.set)
+    quadro.rowconfigure(0, weight=1)
+    quadro.columnconfigure(0, weight=1)
+    arv.grid(row=0, column=0, sticky='nsew')
+    sb.grid(row=0, column=1, sticky='ns')
+    sbx.grid(row=1, column=0, sticky='ew')
+    arv.larguras_base = {cid: larg for cid, _t, larg in colunas}
+    arv.quadro = quadro
+    arv.tag_configure('novo', foreground=LARANJA, font=NEGRITO)
+    arv.tag_configure('vazio', foreground=AZUL)
+    arv.tag_configure('inativa', foreground=CINZA)
+    return arv
+
+
+class _Base(ttk.Frame):
+    def __init__(self, master, app, logica):
+        super().__init__(master)
+        self.app = app
+        self.logica = logica
+        self.var_msg = tk.StringVar()
+
+    @property
+    def db(self):
+        self.logica.garantir_config(self.app.pasta)
+        return self.logica.banco(self.app.pasta)
+
+    def rodape(self):
+        ttk.Label(self, textvariable=self.var_msg, anchor='w', padding=(10, 4), wraplength=950).pack(fill='x')
+
+    def envs(self):
+        return self.logica.env_dicts(self.app.pasta)
+
+    def recarregar(self):
+        pass
+
+
+# ====================================================================== aba Series
+class AbaSeries(_Base):
+    """Uma linha por serie: ultimo visto, proximo a assistir, quantos na fila, o que falta, proximo lancamento (TMDB)
+    e alertas (episodio novo sem arquivo, fila vazia). Status e observacao de cada serie."""
+
+    def __init__(self, master, app, logica):
+        super().__init__(master, app, logica)
+        self.linhas = []
+        self.por_iid = {}
+        self.fila = queue.Queue()
+        self.ocupado = False
+        self._auto_feito = False
+        self.var_status = tk.StringVar(value='acompanhando')
+        self.var_obs = tk.StringVar()
+        self.var_nome = tk.StringVar()
+
+        barra = ttk.Frame(self, padding=(10, 10, 10, 4))
+        barra.pack(fill='x')
+        ttk.Button(barra, text='Atualizar', command=self.recarregar).pack(side='left')
+        self.btn_cal = ttk.Button(barra, text='Atualizar calendario (TMDB)', command=lambda: self.atualizar_calendario())
+        self.btn_cal.pack(side='left', padx=6)
+        self.var_ajusta = tk.BooleanVar(value=True)
+        ttk.Checkbutton(barra, text='Ajustar colunas a janela', variable=self.var_ajusta, command=self.ajustar).pack(side='left', padx=(10, 0))
+        self.var_alertas = tk.StringVar()
+        ttk.Label(barra, textvariable=self.var_alertas, font=('Segoe UI', 10, 'bold')).pack(side='left', padx=14)
+        ttk.Label(self, text='Laranja = episodio novo que saiu e nao esta na pasta; azul = nada na fila para assistir; cinza = serie pausada/'
+                             'abandonada/finalizada (fica fora dos alertas, do calendario e da busca automatica de legendas).',
+                  padding=(10, 0), wraplength=950).pack(fill='x')
+
+        quadro = ttk.Frame(self, padding=(10, 6))
+        quadro.pack(fill='both', expand=True)
+        self.arv = _tabela(quadro, [('serie', 'Serie', 190), ('grupo', 'Grupo', 85), ('status', 'Status', 90),
+                                    ('visto', 'Ultimo visto', 85), ('prox', 'Proximo a ver', 90), ('fila', 'Na fila', 50),
+                                    ('falta', 'Faltando', 130), ('lanca', 'Proximo lancamento', 180), ('alerta', 'Alerta', 300)], 14)
+        self.arv.quadro.pack(fill='both', expand=True)
+        self.arv.bind('<<TreeviewSelect>>', self.selecionar)
+        self.arv.bind('<Configure>', lambda e: self.ajustar())
+
+        f = ttk.LabelFrame(self, text='Serie selecionada', padding=8)
+        f.pack(fill='x', padx=10, pady=(0, 4))
+        ttk.Label(f, textvariable=self.var_nome, font=('Segoe UI', 10, 'bold'), width=28).pack(side='left')
+        ttk.Label(f, text='Status:').pack(side='left')
+        ttk.Combobox(f, textvariable=self.var_status, values=pdb.STATUS_SERIE, state='readonly', width=15).pack(side='left', padx=4)
+        ttk.Label(f, text='Observacao:').pack(side='left', padx=(8, 0))
+        ttk.Entry(f, textvariable=self.var_obs, width=34).pack(side='left', padx=4, fill='x', expand=True)
+        ttk.Button(f, text='Salvar', command=self.salvar).pack(side='left', padx=6)
+        self.rodape()
+
+    # ---- dados
+    def recarregar(self):
+        L = self.logica
+        try:
+            eps = L.listar_biblioteca(self.app.pasta)
+            series = L.todas_series(self.app.pasta, eps)
+            db = self.db
+            info, cal = pdb.ler_series_info(db), pdb.ler_calendario(db)
+            ultimos = L.ler_ultimos_vistos(self.app.pasta, eps)
+        except OSError as e:
+            self.var_msg.set(f'Erro ao ler a pasta: {e}')
+            return
+        self.linhas = ext.montar_painel(series, eps, info, cal, ultimos)
+        self.arv.delete(*self.arv.get_children())
+        self.por_iid = {}
+        for i, r in enumerate(self.linhas):
+            iid = f's{i}'
+            self.por_iid[iid] = r
+            v, p = r['visto'], r['proximo']
+            falta = ', '.join(ext.se_txt(t, e) for t, e in r['faltando'][:4]) + (' ...' if len(r['faltando']) > 4 else '')
+            self.arv.insert('', 'end', iid=iid, tags=(r['tag'],) if r['tag'] else (), values=(
+                r['serie'], r['grupo'], r['status'], ext.se_txt(v['s'], v['e']) if v else '-',
+                ext.se_txt(p['temporada'], p['episodio']) if p else '-', r['na_fila'], falta, r['lanca'], r['alerta']))
+        self.ajustar()
+        novos = sum(1 for r in self.linhas if r['tag'] == 'novo')
+        vazios = sum(1 for r in self.linhas if r['tag'] == 'vazio')
+        self.var_alertas.set(f'{novos} serie(s) com episodio novo  |  {vazios} sem episodio na fila')
+        self.app.definir_alertas(novos)
+        self.var_msg.set(f'{len(self.linhas)} serie(s).  Calendario: ' + self._quando_calendario(cal) +
+                         f'.  Atualizado as {datetime.now():%H:%M:%S}.')
+        if not self._auto_feito:                 # uma vez por sessao, se o calendario estiver velho e houver chave
+            self._auto_feito = True
+            if ext.tmdb_chave(self.envs()) and ext.calendario_velho(cal, self._horas_calendario()):
+                self.atualizar_calendario(auto=True)
+
+    def _horas_calendario(self):
+        try:
+            return max(1, int(self.logica.ler_config(self.app.pasta, 'config').get('calendario_horas', 12)))
+        except ValueError:
+            return 12
+
+    @staticmethod
+    def _quando_calendario(cal):
+        datas = [r['atualizado_em'] for r in cal.values() if r.get('atualizado_em')]
+        if not datas:
+            return 'ainda nao consultado'
+        try:
+            return 'consultado em ' + datetime.strptime(min(datas), '%Y-%m-%dT%H:%M:%S').strftime('%d/%m %H:%M')
+        except ValueError:
+            return 'consultado'
+
+    def ajustar(self):
+        """Colunas ajustadas a janela (caixa marcada) ou nos tamanhos originais (use a barra de rolagem)."""
+        if self.var_ajusta.get():
+            ajustar_colunas(self.arv)
+        else:
+            for c, w in self.arv.larguras_base.items():
+                self.arv.column(c, width=w, stretch=False)
+
+    # ---- status / observacao (a nota foi retirada da tela; o valor que ja estava gravado e mantido)
+    def selecionar(self, _e=None):
+        sel = self.arv.selection()
+        if not sel or sel[0] not in self.por_iid:
+            return
+        r = self.por_iid[sel[0]]
+        self.var_nome.set(r['serie'])
+        self.var_status.set(r['status'])
+        self.var_obs.set(r['obs'])
+
+    def salvar(self):
+        nome = self.var_nome.get()
+        if not nome:
+            self.var_msg.set('Selecione uma serie na lista.')
+            return
+        try:
+            nota_antiga = next((r['nota'] for r in self.linhas if r['serie'] == nome), None)
+            pdb.salvar_series_info(self.db, nome, self.var_status.get(), nota_antiga, self.var_obs.get())
+        except (ValueError, tk.TclError) as e:
+            self.var_msg.set(f'Nao salvou: {e}')
+            return
+        self.recarregar()
+        self.var_msg.set(f'{nome}: status "{self.var_status.get()}" salvo.')
+
+    # ---- calendario (thread -> fila -> tela)
+    def atualizar_calendario(self, auto=False):
+        if self.ocupado:
+            return
+        chave = ext.tmdb_chave(self.envs())
+        if not chave:
+            self.var_msg.set('Para o calendario, coloque TMDB_API_KEY no .env (chave gratis em themoviedb.org > Configuracoes > API).')
+            return
+        nomes = [r['serie'] for r in self.linhas if r['status'] == 'acompanhando']
+        if not nomes:
+            self.var_msg.set('Nenhuma serie acompanhada para consultar.')
+            return
+        db = self.db
+        estado = pdb.ler_estado(db)
+        self.ocupado = True
+        self.btn_cal.configure(state='disabled')
+        threading.Thread(target=self._trabalho_calendario, args=(db, nomes, chave, estado), daemon=True).start()
+        self.after(200, self._drenar)
+
+    def _trabalho_calendario(self, db, nomes, chave, estado):
+        try:
+            ok, erros, novos = ext.atualizar_calendario(
+                db, nomes, chave, estado, progresso=lambda n, t, nome: self.fila.put(('prog', n, t, nome)))
+            if novos:
+                pdb.gravar_estado(db, novos)
+            self.fila.put(('fim', ok, erros))
+        except Exception as e:
+            self.fila.put(('fim', 0, [('', str(e))]))
+
+    def _drenar(self):
+        fim = None
+        try:
+            while True:
+                m = self.fila.get_nowait()
+                if m[0] == 'prog':
+                    self.var_msg.set(f'Calendario {m[1]}/{m[2]}: {m[3]}')
+                elif m[0] == 'fim':
+                    fim = m
+        except queue.Empty:
+            pass
+        if fim is None:
+            self.after(200, self._drenar)
+            return
+        self.ocupado = False
+        self.btn_cal.configure(state='normal')
+        self.recarregar()
+        _, ok, erros = fim
+        msg = f'Calendario atualizado: {ok} serie(s).'
+        if erros:
+            msg += '  Sem dados: ' + '; '.join(f'{n} ({t})' if n else t for n, t in erros[:6]) + ('...' if len(erros) > 6 else '')
+        self.var_msg.set(msg)
+
+
+# ====================================================================== aba Estatisticas
+class AbaEstatisticas(_Base):
+    def __init__(self, master, app, logica):
+        super().__init__(master, app, logica)
+        self.meses = []
+        barra = ttk.Frame(self, padding=(10, 10, 10, 4))
+        barra.pack(fill='x')
+        ttk.Button(barra, text='Atualizar', command=self.recarregar).pack(side='left')
+        self.var_resumo = tk.StringVar()
+        ttk.Label(self, textvariable=self.var_resumo, font=('Segoe UI', 10, 'bold'), padding=(10, 2), wraplength=950).pack(fill='x')
+
+        ttk.Label(self, text='Episodios assistidos por mes', padding=(10, 6, 10, 0)).pack(anchor='w')
+        self.canvas = tk.Canvas(self, height=170, highlightthickness=0)
+        self.canvas.pack(fill='x', padx=10)
+        self.canvas.bind('<Configure>', lambda e: self.desenhar())
+
+        corpo = ttk.PanedWindow(self, orient='horizontal')
+        corpo.pack(fill='both', expand=True, padx=10, pady=6)
+        e1 = ttk.LabelFrame(corpo, text='Series mais assistidas', padding=4)
+        self.t_series = _tabela(e1, [('serie', 'Serie', 230), ('n', 'Episodios', 80)], 8)
+        self.t_series.quadro.pack(fill='both', expand=True)
+        corpo.add(e1, weight=1)
+        e2 = ttk.LabelFrame(corpo, text='Espaco em disco (episodios na pasta)', padding=4)
+        self.t_disco = _tabela(e2, [('serie', 'Serie', 200), ('n', 'Episodios', 70), ('tam', 'Tamanho', 90)], 8)
+        self.t_disco.quadro.pack(fill='both', expand=True)
+        self.var_disco = tk.StringVar()
+        ttk.Label(e2, textvariable=self.var_disco, wraplength=420, justify='left').pack(anchor='w', pady=(4, 0))
+        corpo.add(e2, weight=1)
+        self.rodape()
+
+    def recarregar(self):
+        db = self.db
+        st = ext.estatisticas(pdb.episodios_assistidos(db))
+        self.meses = st['por_mes']
+        ult = ext.data_br(st['ultima'])
+        self.var_resumo.set(f"Assistidos no total: {st['total']}   |   neste mes: {st['mes_atual']}   |   ultimos 30 dias: {st['ultimos_30']}"
+                            + (f'   |   ultimo em {ult}' if ult else ''))
+        self.desenhar()
+        self.t_series.delete(*self.t_series.get_children())
+        for i, (serie, n) in enumerate(st['series'].most_common(60)):
+            self.t_series.insert('', 'end', iid=f'a{i}', values=(serie, n))
+        try:
+            eps = self.logica.listar_biblioteca(self.app.pasta)
+            por, total, (dtotal, dusado, dlivre) = ext.uso_disco(self.app.pasta, eps)
+            vistos = ext.ja_vistos_no_disco(eps, self.logica.ler_ultimos_vistos(self.app.pasta, eps))
+        except OSError as e:
+            self.var_msg.set(f'Erro ao ler a pasta: {e}')
+            return
+        self.t_disco.delete(*self.t_disco.get_children())
+        for i, (serie, (n, b)) in enumerate(sorted(por.items(), key=lambda kv: -kv[1][1])):
+            self.t_disco.insert('', 'end', iid=f'd{i}', values=(serie, n, ext.tamanho_humano(b)))
+        txt = f'Biblioteca: {len(eps)} episodio(s), {ext.tamanho_humano(total)}.'
+        if dtotal:
+            txt += f'  Disco: {ext.tamanho_humano(dlivre)} livres de {ext.tamanho_humano(dtotal)} ({dusado * 100 // dtotal}% usado).'
+        if vistos:
+            txt += (f'  Ja vistos ainda no disco: {len(vistos)} episodio(s), {ext.tamanho_humano(sum(v["tamanho"] for v in vistos))} '
+                    '(aba Qualidade > Verificar para limpar).')
+        self.var_disco.set(txt)
+        self.var_msg.set(f'Atualizado as {datetime.now():%H:%M:%S}.')
+
+    def desenhar(self):
+        c = self.canvas
+        c.delete('all')
+        if not self.meses:
+            return
+        larg, alt = max(c.winfo_width(), 400), 170
+        base, topo = alt - 24, 22
+        maior = max(n for _m, n in self.meses) or 1
+        passo = (larg - 20) / len(self.meses)
+        c.create_line(10, base, larg - 10, base, fill=CINZA)
+        for i, (mes, n) in enumerate(self.meses):
+            x0 = 10 + i * passo + passo * 0.18
+            x1 = 10 + (i + 1) * passo - passo * 0.18
+            h = (base - topo) * n / maior
+            if n:
+                c.create_rectangle(x0, base - h, x1, base, fill=AZUL, outline=AZUL)
+            c.create_text((x0 + x1) / 2, base - h - 8, text=str(n), font=('Segoe UI', 8))
+            c.create_text((x0 + x1) / 2, base + 11, text=f'{mes[5:]}/{mes[2:4]}', font=('Segoe UI', 8))
+
+
+def _tam_arquivo(caminho):
+    try:
+        return os.path.getsize(caminho)
+    except OSError:
+        return 0
+
+
+# ====================================================================== aba Qualidade
+class AbaQualidade(_Base):
+    """Verifica a biblioteca: episodios faltando, videos duplicados e episodios que ja foram vistos mas continuam no disco.
+    Nada e apagado sozinho: voce seleciona e confirma."""
+
+    def __init__(self, master, app, logica):
+        super().__init__(master, app, logica)
+        self.itens = {}
+        self.fila = queue.Queue()
+        self.ocupado = False
+        barra = ttk.Frame(self, padding=(10, 10, 10, 4))
+        barra.pack(fill='x')
+        ttk.Button(barra, text='Verificar', command=self.recarregar).pack(side='left')
+        self.btn_remover = ttk.Button(barra, text='Remover selecionados', command=self.remover)
+        self.btn_remover.pack(side='left', padx=6)
+        self.btn_legenda = ttk.Button(barra, text='Baixar legenda dos selecionados', command=self.baixar_legendas)
+        self.btn_legenda.pack(side='left')
+        ttk.Button(barra, text='Copiar nome', command=self.copiar_nome).pack(side='left', padx=6)
+        barra2 = ttk.Frame(self, padding=(10, 0, 10, 4))
+        barra2.pack(fill='x')
+        ttk.Label(barra2, text='Selecionar:').pack(side='left')
+        ttk.Button(barra2, text='faltando', command=lambda: self.selecionar_tipo('Faltando')).pack(side='left', padx=6)
+        ttk.Button(barra2, text='sem legenda', command=lambda: self.selecionar_tipo('Sem legenda')).pack(side='left', padx=6)
+        ttk.Button(barra2, text='duplicados', command=lambda: self.selecionar_tipo('Duplicado')).pack(side='left')
+        ttk.Button(barra2, text='ja vistos', command=lambda: self.selecionar_tipo('Ja visto')).pack(side='left', padx=6)
+        ttk.Label(self, text='Faltando: um episodio por linha (buracos entre o proximo a ver e o ultimo que esta na pasta); da para baixar a legenda '
+                             'mesmo sem o video (ela fica na pasta da serie com o nome padrao) e usar Copiar nome para nomear o video quando chegar. Sem legenda: video pronto sem .srt '
+                             '(selecione e use Baixar legenda: tenta o Legendas.net e, se nao achar, o SubDL; precisa de LEGENDAS_EMAIL/LEGENDAS_SENHA e/ou SUBDL_API_KEY no .env). Duplicado: mais de um video do '
+                             'mesmo episodio (fica o MAIOR arquivo; os menores vao para remover). Ja visto: episodio no ou antes do ultimo visto que '
+                             'ainda esta na pasta. Remover usa a Lixeira se "Enviar para a Lixeira" estiver ligado em Para assistir.',
+                  padding=(10, 0), wraplength=950).pack(fill='x')
+        quadro = ttk.Frame(self, padding=(10, 6))
+        quadro.pack(fill='both', expand=True)
+        self.arv = _tabela(quadro, [('tipo', 'Tipo', 80), ('serie', 'Serie', 220), ('ep', 'Episodio', 140),
+                                    ('detalhe', 'Detalhe', 420), ('tam', 'Tamanho', 90)], 16, multiplo=True)
+        self.arv.quadro.pack(fill='both', expand=True)
+        self.rodape()
+
+    def recarregar(self):
+        L = self.logica
+        try:
+            eps = L.listar_biblioteca(self.app.pasta)
+            ultimos = L.ler_ultimos_vistos(self.app.pasta, eps)
+        except OSError as e:
+            self.var_msg.set(f'Erro ao ler a pasta: {e}')
+            return
+        self.arv.delete(*self.arv.get_children())
+        self.itens = {}
+        n = 0
+
+        def add(tipo, serie, ep, detalhe, tam, arquivos, tag, extra=None):
+            nonlocal n
+            iid = f'q{n}'
+            n += 1
+            self.itens[iid] = {'tipo': tipo, 'arquivos': arquivos, 'ep': extra}
+            self.arv.insert('', 'end', iid=iid, tags=(tag,) if tag else (), values=(
+                tipo, serie, ep, detalhe, ext.tamanho_humano(tam) if tam else ''))
+        por_serie = {}
+        for e in eps:
+            if e['tem_video']:
+                por_serie.setdefault(e['serie'].lower(), []).append(e)
+        faltas = 0
+        try:
+            hist = pdb.ler_legenda_auto(self.db)
+        except Exception:
+            hist = {}
+
+        def rel_baixada(serie, t, e_):
+            r = (hist.get(f'{serie.lower()}|{t}|{e_}') or {}).get('resultado') or ''
+            return r.replace('baixada ', '', 1) if r.startswith('baixada') else ''
+        for k, lst in sorted(por_serie.items(), key=lambda kv: kv[1][0]['serie'].lower()):
+            v = ultimos.get(k)
+            f = ext.faltantes(lst, (v['s'], v['e']) if v else None)
+            for t, e_ in f:
+                faltas += 1
+                serie = lst[0]['serie']
+                pasta_dest = os.path.join(self.app.pasta, L.nome_seguro(lst[0]['grupo']))
+                if L.pasta_por_serie(self.app.pasta):
+                    pasta_dest = os.path.join(pasta_dest, L.nome_seguro(serie))
+                destino = os.path.join(pasta_dest, f'{serie} {ext.se_txt(t, e_)}.srt')
+                ja = os.path.exists(destino)
+                add('Faltando', serie, ext.se_txt(t, e_),
+                    ('sem video; legenda JA baixada ' + (rel_baixada(serie, t, e_) or '(na pasta da serie)')) if ja
+                    else 'sem video (da para baixar so a legenda)',
+                    0, [], 'novo', extra={'serie': serie, 'grupo': lst[0]['grupo'], 'temporada': t, 'episodio': e_,
+                                          'video': None, 'destino': destino, 'ja_tem': ja})
+        sem_leg = ext.candidatos_legenda(eps, set(), {}, 0)       # todas as series, mesmo as pausadas: a escolha e sua
+        for c in sem_leg:
+            add('Sem legenda', c['serie'], ext.se_txt(c['temporada'], c['episodio']), os.path.basename(c['video']),
+                _tam_arquivo(c['video']), [], '', extra=c)
+        dups = ext.duplicados(eps)
+        for d in dups:
+            add('Duplicado', d['serie'], d['ep'],
+                'manter: ' + os.path.basename(d['manter'][0]) + ' (' + ext.tamanho_humano(d['manter'][1]) + ')  |  remover: ' +
+                ', '.join(os.path.basename(a) for a, _t in d['remover']),
+                sum(t for _a, t in d['remover']), [a for a, _t in d['remover']], 'vazio')
+        vistos = ext.ja_vistos_no_disco(eps, ultimos)
+        for v in vistos:
+            add('Ja visto', v['serie'], v['ep'], f"ultimo visto {v['visto']}; arquivos: " +
+                ', '.join(os.path.basename(a) for a in v['arquivos']), v['tamanho'], v['arquivos'], 'inativa')
+        self.var_msg.set(f'{faltas} episodio(s) faltando, {len(sem_leg)} sem legenda, {len(dups)} duplicado(s), '
+                         f'{len(vistos)} ja visto(s) no disco.  Verificado as {datetime.now():%H:%M:%S}.')
+
+    # ---- baixar legendas dos episodios selecionados (Legendas.net, em segundo plano)
+    def baixar_legendas(self):
+        if self.ocupado:
+            return
+        L = self.logica
+        cands = [self.itens[i]['ep'] for i in self.arv.selection() if i in self.itens and self.itens[i].get('ep')]
+        if not cands:
+            self.var_msg.set('Selecione linhas "Faltando" ou "Sem legenda" (botoes em Selecionar).')
+            return
+        ja = [c for c in cands if c.get('ja_tem')]
+        cands = [c for c in cands if not c.get('ja_tem')]
+        if not cands:
+            self.var_msg.set(f'A legenda desse(s) {len(ja)} episodio(s) ja foi baixada (esta na pasta da serie).')
+            return
+        envs = self.envs()
+        email, senha = L.legendas_serie.credenciais(envs) if L.legendas_serie else ('', '')
+        subdl = ext.subdl_cfg(envs)
+        if not (email and senha) and not subdl:
+            self.var_msg.set('Defina LEGENDAS_EMAIL e LEGENDAS_SENHA (Legendas.net) ou SUBDL_API_KEY no .env e tente de novo.')
+            return
+        db = self.db
+        estado = pdb.ler_estado(db)
+        self.ocupado = True
+        self.btn_legenda.configure(state='disabled')
+        self.btn_remover.configure(state='disabled')
+        self.var_msg.set(f'Procurando legenda de {len(cands)} episodio(s) (cerca de 2 s cada)...')
+        threading.Thread(target=self._trabalho_legendas, args=(db, (email, senha), cands, estado, subdl), daemon=True).start()
+        self.after(300, self._esperar_legendas)
+
+    def _trabalho_legendas(self, db, cred, cands, estado, subdl):
+        resumo = {}
+        try:
+            L = self.logica
+            cli = L.legendas_serie.Cliente(*cred) if (L.legendas_serie and cred[0] and cred[1]) else None
+            baixadas, novos = ext.baixar_legendas_auto(db, cli, cands, estado, maximo=len(cands), subdl=subdl, resumo=resumo)
+            if novos:
+                pdb.gravar_estado(db, novos)
+            self.fila.put(('fim', len(cands), baixadas, None, resumo))
+        except Exception as e:
+            self.logica.registrar_erro(self.app.pasta, 'qualidade: baixar legendas', str(e))
+            self.fila.put(('fim', len(cands), [], str(e), resumo))
+
+    def _esperar_legendas(self):
+        try:
+            _, total, baixadas, erro, resumo = self.fila.get_nowait()
+        except queue.Empty:
+            self.after(300, self._esperar_legendas)
+            return
+        self.ocupado = False
+        self.btn_legenda.configure(state='normal')
+        self.btn_remover.configure(state='normal')
+        self.recarregar()
+        fontes = ', '.join(f'{k} {v}' for k, v in (resumo.get('fontes') or {}).items())
+        texto = f'{len(baixadas)} legenda(s) baixada(s) de {total}' + (f' ({fontes}).' if fontes else '.')
+        rels = resumo.get('releases') or []
+        if rels:
+            texto += '  Release: ' + '; '.join(f'{ep} {rel or "?"} ({fonte})' for _s, ep, fonte, rel in rels[:3]) + \
+                     (f' (+{len(rels) - 3})' if len(rels) > 3 else '') + '.'
+        if resumo.get('avisos'):
+            texto += '  Avisos: ' + '; '.join(resumo['avisos'][:3]) + '.'
+        if erro:
+            texto += f'  Parou com erro: {erro}'
+        elif len(baixadas) < total:
+            texto += '  As demais ainda nao tem legenda no Legendas.net (tente de novo mais tarde).'
+        self.var_msg.set(texto)
+        if baixadas:
+            self.app.biblioteca.atualizar()
+            self.app.rescan_jellyfin()
+
+    def selecionar_tipo(self, tipo):
+        ids = [i for i, v in self.itens.items() if v['tipo'] == tipo]
+        self.arv.selection_set(ids)
+        dica = {'Faltando': 'Use Baixar legenda ou Copiar nome.', 'Sem legenda': 'Use Baixar legenda.'}.get(
+            tipo, 'Clique em Remover selecionados para apagar.')
+        self.var_msg.set(f'{len(ids)} linha(s) "{tipo}" selecionada(s). {dica}')
+
+    def copiar_nome(self):
+        """Copia para a area de transferencia o nome padrao do episodio (sem extensao), um por linha."""
+        nomes = []
+        for i in self.arv.selection():
+            it = self.itens.get(i)
+            if not it:
+                continue
+            e = it.get('ep')
+            if e and e.get('video'):
+                nomes.append(os.path.splitext(os.path.basename(e['video']))[0])
+            elif e:
+                nomes.append(f"{e['serie']} {ext.se_txt(e['temporada'], e['episodio'])}")
+            else:
+                v = self.arv.item(i, 'values')
+                nomes.append(f'{v[1]} {v[2]}')
+        if not nomes:
+            self.var_msg.set('Selecione uma ou mais linhas para copiar o nome.')
+            return
+        self.clipboard_clear()
+        self.clipboard_append('\n'.join(nomes))
+        self.var_msg.set('Copiado: ' + (nomes[0] if len(nomes) == 1 else f'{len(nomes)} nomes (um por linha)'))
+
+    def remover(self):
+        sel = [i for i in self.arv.selection() if i in self.itens and self.itens[i]['arquivos']]
+        if not sel:
+            self.var_msg.set('Selecione linhas Duplicado ou Ja visto (as de Faltando nao tem o que remover).')
+            return
+        caminhos = [a for i in sel for a in self.itens[i]['arquivos']]
+        lixeira = self.app.biblioteca.var_lixeira.get()
+        destino = 'enviados para a Lixeira' if lixeira else 'EXCLUIDOS DEFINITIVAMENTE'
+        lista = '\n'.join('  - ' + os.path.basename(a) for a in caminhos[:15]) + (f'\n  ... e mais {len(caminhos) - 15}' if len(caminhos) > 15 else '')
+        if not messagebox.askyesno('Remover arquivos', f'{len(caminhos)} arquivo(s) serao {destino}:\n{lista}\n\nContinuar?'):
+            return
+        removidos, erros = self.logica.remover_arquivos(self.app.pasta, caminhos, lixeira)
+        self.recarregar()
+        self.app.biblioteca.atualizar()
+        self.var_msg.set(f'{len(removidos)} arquivo(s) removido(s).  ' + self.var_msg.get())
+        if erros:
+            messagebox.showwarning('Alguns arquivos nao foram removidos', '\n'.join(erros))
+        self.app.rescan_jellyfin()
+
+
+# ====================================================================== sincronia de legenda
+def dialogo_sincronia(pai, app, logica):
+    """Escolhe um .srt e soma/subtrai segundos de todos os tempos (guarda a copia original em backups_legendas)."""
+    caminho = filedialog.askopenfilename(parent=pai, title='Legenda (.srt) para ajustar', initialdir=app.pasta,
+                                         filetypes=[('Legendas', '*.srt'), ('Todos', '*.*')])
+    if not caminho:
+        return
+    try:
+        inicio, fala = ext.primeira_fala(caminho)
+    except OSError as e:
+        messagebox.showerror('Legenda', str(e), parent=pai)
+        return
+    if not inicio:
+        messagebox.showwarning('Legenda', 'Nao parece uma legenda .srt (nenhum tempo encontrado).', parent=pai)
+        return
+    jan = tk.Toplevel(pai)
+    jan.title('Ajustar sincronia da legenda')
+    jan.geometry('560x330')
+    jan.transient(pai.winfo_toplevel())
+    ttk.Label(jan, text=os.path.basename(caminho), font=('Segoe UI', 10, 'bold'), padding=(12, 10, 12, 2), wraplength=520).pack(anchor='w')
+    ttk.Label(jan, text=f'Primeira fala: {inicio}\n{fala[:160]}', padding=(12, 2), wraplength=520, justify='left').pack(anchor='w')
+    ttk.Label(jan, text='Positivo = a legenda aparece MAIS TARDE (use se ela aparece antes da fala).\n'
+                        'Negativo = a legenda aparece MAIS CEDO (use se ela aparece depois da fala).',
+              padding=(12, 8), wraplength=520, justify='left').pack(anchor='w')
+    f = ttk.Frame(jan, padding=(12, 2))
+    f.pack(anchor='w')
+    var = tk.DoubleVar(value=0.0)
+    ttk.Label(f, text='Segundos:').pack(side='left')
+    ttk.Spinbox(f, from_=-600, to=600, increment=0.5, format='%.1f', width=8, textvariable=var).pack(side='left', padx=6)
+    var_res = tk.StringVar()
+    ttk.Label(jan, textvariable=var_res, padding=(12, 8), wraplength=520).pack(anchor='w')
+
+    def aplicar():
+        try:
+            seg = float(var.get())
+        except (tk.TclError, ValueError):
+            var_res.set('Informe um numero de segundos (ex.: 2.5 ou -1.5).')
+            return
+        if seg == 0:
+            var_res.set('Informe um valor diferente de zero.')
+            return
+        try:
+            n = ext.deslocar_srt(caminho, seg, os.path.join(logica.dir_cfg(app.pasta), 'backups_legendas'))
+        except (OSError, ValueError) as e:
+            var_res.set(f'Nao ajustou: {e}')
+            return
+        novo, _ = ext.primeira_fala(caminho)
+        var_res.set(f'{n} fala(s) ajustada(s) em {seg:+.1f} s. Primeira fala agora: {novo}. A copia original ficou em backups_legendas.')
+        app.rescan_jellyfin()
+    ttk.Button(jan, text='Aplicar', command=aplicar).pack(anchor='w', padx=12)

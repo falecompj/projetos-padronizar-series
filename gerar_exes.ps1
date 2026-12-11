@@ -40,7 +40,7 @@ if ($Bits32 -and -not $PSBoundParameters.ContainsKey('Python')) { $Python = @('p
 $tmp = $raiz
 
 # nome do exe | script | janela (sem console) | opcoes extras do PyInstaller
-$item = @{ Nome = 'ControleSeries'; Script = 'padronizar_nomes_gui.py'; Janela = $true; Extra = @('--hidden-import', 'padronizar_db', '--hidden-import', 'padronizar_telas', '--hidden-import', 'padronizar_extras', '--hidden-import', 'padronizar_painel', '--hidden-import', 'legendas_serie', '--hidden-import', 'legendas_busca', '--hidden-import', 'legendas_client', '--hidden-import', 'requests') }
+$item = @{ Nome = 'ControleSeries'; Script = 'padronizar_nomes_gui.py'; Janela = $true; Extra = @('--hidden-import', 'padronizar_db', '--hidden-import', 'padronizar_telas', '--hidden-import', 'padronizar_extras', '--hidden-import', 'padronizar_painel', '--hidden-import', 'padronizar_avisos', '--hidden-import', 'padronizar_trakt', '--hidden-import', 'controle_agente', '--hidden-import', 'padronizar_cores', '--hidden-import', 'padronizar_ui', '--hidden-import', 'legendas_serie', '--hidden-import', 'legendas_busca', '--hidden-import', 'legendas_client', '--hidden-import', 'requests') }
 
 function Registrar([string]$msg, [string]$cor = 'Gray') {
     Write-Host $msg -ForegroundColor $cor
