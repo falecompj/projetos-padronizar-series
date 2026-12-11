@@ -781,6 +781,87 @@ def estatisticas(assistidos, hoje=None, meses=12):
             'por_mes': [(m, por_mes.get(m, 0)) for m in lista], 'ultima': max(datas) if datas else ''}
 
 
+# ------------------------------------------------------------------ lista de links (legendas.net) dos episodios
+SITE_LEGENDAS = 'https://legendas.net'
+TIPO_ASSISTIR, TIPO_ATRASADO, TIPO_FUTURO = 'Para assistir', 'Atrasado', 'Futuro'
+
+
+def url_episodio(tmdb, temporada, episodio):
+    """Pagina publica do episodio no legendas.net (mesmo padrao da aba Buscar legenda). '' se faltar o codigo TMDB."""
+    if not tmdb:
+        return ''
+    return f'{SITE_LEGENDAS}/tv_episode?tv_id={tmdb}&season={temporada}&episode={episodio}'
+
+
+def listar_links(eps, ultimos, cal, estado, jf_proximos=(), info=None, hoje=None):
+    """Linhas {serie, t, e, tipo, data, url} dos episodios:
+      Para assistir = ja esta na pasta (video pronto);
+      Atrasado      = ja foi lancado (calendario TMDB) e nao esta na pasta nem foi visto: os que faltam no meio da pasta e os
+                      que sairam depois do ultimo que voce tem/viu;
+      Futuro        = ainda vai sair (proximo do TMDB e estreias que o Jellyfin conhece).
+    Series pausadas/abandonadas/finalizadas (aba Series) ficam so com o que ja esta na pasta.
+    Sem rede: usa o que o banco ja tem (calendario, codigo TMDB, copia do Jellyfin)."""
+    hoje = hoje or date.today()
+    info = info or {}
+    por_serie, nomes = {}, {}
+    for e in eps:
+        if e.get('tem_video') and not e.get('baixando'):
+            k = e['serie'].lower()
+            por_serie.setdefault(k, []).append(e)
+            nomes[k] = e['serie']
+    for k, v in (ultimos or {}).items():
+        nomes.setdefault(k, v.get('nome') or k)
+
+    def tmdb(k):
+        return (estado.get(k) or {}).get('tmdb') or (cal.get(k) or {}).get('tmdb')
+
+    def linha(k, t, e, tipo, data=''):
+        return {'serie': nomes[k], 't': t, 'e': e, 'tipo': tipo, 'data': data, 'url': url_episodio(tmdb(k), t, e)}
+    saida, vistos = [], set()
+
+    def add(k, t, e, tipo, data=''):
+        if (k, t, e) not in vistos:
+            vistos.add((k, t, e))
+            saida.append(linha(k, t, e, tipo, data))
+    for k, lst in por_serie.items():
+        for e in sorted(lst, key=lambda x: (x['temporada'], x['episodio'])):
+            add(k, e['temporada'], e['episodio'], TIPO_ASSISTIR)
+    for k in sorted(nomes):
+        if (info.get(k) or {}).get('status', 'acompanhando') != 'acompanhando':
+            continue
+        v = ultimos.get(k) if ultimos else None
+        vt = (v['s'], v['e']) if v else None
+        lst = por_serie.get(k, [])
+        for t, n in faltantes(lst, vt) if lst else []:
+            add(k, t, n, TIPO_ATRASADO)
+        conhecido = max([(e['temporada'], e['episodio']) for e in lst] + ([vt] if vt else []), default=None)
+        lim = ultimo_lancado(cal.get(k), hoje)
+        if lim and conhecido and lim > conhecido:
+            ini_t, ini_e = (conhecido[0], conhecido[1] + 1) if lim[0] == conhecido[0] else (lim[0], 1)
+            for n in range(ini_e, lim[1] + 1):
+                add(k, ini_t, n, TIPO_ATRASADO)
+        c = cal.get(k) or {}
+        if c.get('prox_t') is not None and c.get('prox_e') is not None:
+            d = _data(c.get('prox_data'))
+            if not d or d > hoje:
+                add(k, c['prox_t'], c['prox_e'], TIPO_FUTURO, d.strftime('%d/%m/%Y') if d else '')
+    for p in jf_proximos or ():
+        k = p['serie'].lower()
+        d = _data(p.get('estreia'))
+        if k in nomes and (not d or d > hoje) and (info.get(k) or {}).get('status', 'acompanhando') == 'acompanhando':
+            add(k, p['temporada'], p['episodio'], TIPO_FUTURO, d.strftime('%d/%m/%Y') if d else '')
+    ordem = {TIPO_ATRASADO: 0, TIPO_ASSISTIR: 1, TIPO_FUTURO: 2}
+    return sorted(saida, key=lambda r: (r['serie'].lower(), r['t'], r['e'], ordem[r['tipo']]))
+
+
+def texto_links(linhas, so_url=False):
+    """Uma linha por episodio: 'Serie S05E06 (Atrasado) - URL' (ou so a URL)."""
+    if so_url:
+        return '\n'.join(r['url'] for r in linhas if r['url'])
+    return '\n'.join(f"{r['serie']} {se_txt(r['t'], r['e'])} ({r['tipo']}{' - ' + r['data'] if r['data'] else ''}) - "
+                     f"{r['url'] or 'sem codigo TMDB'}" for r in linhas)
+
+
 # ------------------------------------------------------------------ legendas automaticas
 def candidatos_legenda(eps, ignoradas, tentativas, retry_horas, agora=None):
     """Episodios com video pronto e SEM legenda, de series acompanhadas, que nao foram tentados ha menos de retry_horas.

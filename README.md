@@ -169,8 +169,8 @@ Séries com status diferente de "acompanhando" não entram na busca. O último v
 
 - Pasta: `padronizar-series`
 - Repositorio: falecompj/projetos-padronizar-series
-- Arquivos versionados: 98
-- Por tipo: .bak (78), .py (9), .ps1 (4), .ico (2), .spec (2), .gitignore (1), .md (1), .txt (1)
+- Arquivos versionados: 101
+- Por tipo: .bak (81), .py (9), .ps1 (4), .ico (2), .spec (2), .gitignore (1), .md (1), .txt (1)
 
 ### Arquivos na raiz da pasta
 
@@ -191,7 +191,7 @@ Séries com status diferente de "acompanhando" não entram na busca. O último v
 
 ### Subpastas
 
-- `backups/` (82 arquivo(s))
+- `backups/` (85 arquivo(s))
 <!-- AUTO:FIM -->
 
 ## Jellyfin na aba "Para assistir"
@@ -211,3 +211,15 @@ Em cada cartao:
 
 Em "Assistidos", episodios marcados pela sincronizacao ganham a **data real** em que foram vistos (a do Jellyfin); as linhas antigas com data
 posterior a real tambem sao corrigidas. Durante a varredura da biblioteca a barra de mensagem mostra "Jellyfin atualizando a biblioteca: N%".
+
+## Listar links dos episodios (Para assistir > "Listar links...")
+
+Abre uma janela com o link publico (legendas.net, a mesma "URL do episodio" da aba Buscar legenda) de cada episodio:
+- **Para assistir**: o que ja esta na pasta com video pronto.
+- **Atrasado**: ja saiu (calendario TMDB) e nao esta na pasta nem foi visto - os buracos no meio da pasta e o que saiu depois do ultimo que voce tem/viu.
+- **Futuro**: ainda vai sair (proximo episodio do TMDB e as estreias que o Jellyfin conhece), com a data.
+
+Marque/desmarque os tres filtros e use "Buscar" para uma serie. Botoes: **Copiar lista** (`Serie S05E06 (Atrasado) - link`), **Copiar so os links**,
+**Salvar em arquivo...** (.txt ou .csv para o Excel) e **Abrir no navegador** (ou duplo clique). Sem nada selecionado, vale tudo o que o filtro mostra.
+Nao usa internet: le o calendario e o codigo TMDB ja guardados; para uma serie sem link, abra a aba Series e atualize o calendario.
+Series pausadas/abandonadas/finalizadas (aba Series) so aparecem em "Para assistir".

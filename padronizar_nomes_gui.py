@@ -1376,6 +1376,128 @@ class AbaLegendas(ttk.Frame if tk else object):
             self.app.rescan_jellyfin()
 
 
+class JanelaLinks(tk.Toplevel if tk else object):
+    """Lista dos links (legendas.net) dos episodios: para assistir, atrasados e futuros. Nao usa a internet: le o calendario e o
+    codigo TMDB que o programa ja guardou (aba Series > atualizar calendario)."""
+
+    def __init__(self, app, eps):
+        super().__init__(app)
+        self.title('Links dos episodios')
+        self.geometry('1180x560')
+        self.app = app
+        pasta = app.pasta
+        garantir_config(pasta)
+        db = banco(pasta)
+        ultimos = ler_ultimos_vistos(pasta, eps)
+        try:
+            jfp = pdb.ler_jf_proximos(db)
+        except Exception:
+            jfp = []
+        self.linhas = ext.listar_links(eps, ultimos, pdb.ler_calendario(db), pdb.ler_estado(db), jfp, pdb.ler_series_info(db))
+        self.var_ass, self.var_atr, self.var_fut = tk.BooleanVar(value=True), tk.BooleanVar(value=True), tk.BooleanVar(value=True)
+        self.var_busca, self.var_msg = tk.StringVar(), tk.StringVar()
+        topo = ttk.Frame(self, padding=(10, 10, 10, 4))
+        topo.pack(fill='x')
+        for txt, var in (('Para assistir', self.var_ass), ('Atrasados', self.var_atr), ('Futuros', self.var_fut)):
+            ttk.Checkbutton(topo, text=txt, variable=var, command=self.mostrar).pack(side='left', padx=(0, 12))
+        ttk.Label(topo, text='Buscar:').pack(side='left', padx=(12, 4))
+        ttk.Entry(topo, textvariable=self.var_busca, width=24).pack(side='left')
+        self.var_busca.trace_add('write', lambda *_: self.mostrar())
+        ttk.Label(self, text='Atrasado = ja saiu e nao esta na pasta (nem foi visto).  Futuro = ainda vai sair.  '
+                             'Sem links? Abra a aba Series e atualize o calendario.', padding=(10, 0)).pack(anchor='w')
+        quadro = ttk.Frame(self, padding=10)
+        quadro.pack(fill='both', expand=True)
+        cols = (('serie', 'Serie', 200), ('ep', 'Episodio', 80), ('tipo', 'Situacao', 100), ('data', 'Estreia', 90), ('url', 'Link', 600))
+        self.arv = ttk.Treeview(quadro, columns=[c[0] for c in cols], show='headings', selectmode='extended')
+        for c, t, w in cols:
+            self.arv.heading(c, text=t)
+            self.arv.column(c, width=w, anchor='w')
+        sb = ttk.Scrollbar(quadro, orient='vertical', command=self.arv.yview)
+        self.arv.configure(yscrollcommand=sb.set)
+        sb.pack(side='right', fill='y')
+        self.arv.pack(side='left', fill='both', expand=True)
+        self.arv.bind('<Double-1>', lambda e: self.abrir())
+        bt = ttk.Frame(self, padding=(10, 0, 10, 6))
+        bt.pack(fill='x')
+        ttk.Button(bt, text='Copiar lista', command=lambda: self.copiar(False)).pack(side='left')
+        ttk.Button(bt, text='Copiar so os links', command=lambda: self.copiar(True)).pack(side='left', padx=8)
+        ttk.Button(bt, text='Salvar em arquivo...', command=self.salvar).pack(side='left')
+        ttk.Button(bt, text='Abrir no navegador', command=self.abrir).pack(side='left', padx=8)
+        ttk.Label(self, textvariable=self.var_msg, anchor='w', padding=(10, 2, 10, 8)).pack(fill='x')
+        self.itens = {}
+        self.mostrar()
+
+    def filtradas(self):
+        tipos = {t for t, v in ((ext.TIPO_ASSISTIR, self.var_ass), (ext.TIPO_ATRASADO, self.var_atr), (ext.TIPO_FUTURO, self.var_fut)) if v.get()}
+        busca = self.var_busca.get().strip().lower()
+        return [r for r in self.linhas if r['tipo'] in tipos and busca in r['serie'].lower()]
+
+    def mostrar(self):
+        self.arv.delete(*self.arv.get_children())
+        self.itens = {}
+        lista = self.filtradas()
+        for i, r in enumerate(lista):
+            iid = f'l{i}'
+            self.itens[iid] = r
+            self.arv.insert('', 'end', iid=iid, values=(r['serie'], ext.se_txt(r['t'], r['e']), r['tipo'], r['data'],
+                                                         r['url'] or '(sem codigo TMDB)'))
+        sem = sum(1 for r in lista if not r['url'])
+        cont = {t: sum(1 for r in lista if r['tipo'] == t) for t in (ext.TIPO_ASSISTIR, ext.TIPO_ATRASADO, ext.TIPO_FUTURO)}
+        self.var_msg.set(f"{len(lista)} episodio(s): {cont[ext.TIPO_ASSISTIR]} para assistir, {cont[ext.TIPO_ATRASADO]} atrasado(s), "
+                         f"{cont[ext.TIPO_FUTURO]} futuro(s)." + (f'  {sem} sem codigo TMDB (sem link).' if sem else ''))
+
+    def _alvo(self):
+        """Linhas selecionadas; se nada estiver selecionado, todas as que o filtro mostra."""
+        sel = [self.itens[i] for i in self.arv.selection() if i in self.itens]
+        return sel or [self.itens[i] for i in self.arv.get_children()]
+
+    def copiar(self, so_url):
+        texto = ext.texto_links(self._alvo(), so_url)
+        if not texto:
+            self.var_msg.set('Nada para copiar.')
+            return
+        self.clipboard_clear()
+        self.clipboard_append(texto)
+        self.var_msg.set(f"{len(texto.splitlines())} linha(s) copiada(s).")
+
+    def salvar(self):
+        alvo = self._alvo()
+        if not alvo:
+            self.var_msg.set('Nada para salvar.')
+            return
+        destino = filedialog.asksaveasfilename(parent=self, title='Salvar lista de links', defaultextension='.txt',
+                                               initialfile=f'links_episodios_{datetime.now():%Y%m%d}.txt',
+                                               filetypes=[('Texto', '*.txt'), ('CSV (Excel)', '*.csv')])
+        if not destino:
+            return
+        try:
+            if destino.lower().endswith('.csv'):
+                import csv
+                with open(destino, 'w', newline='', encoding='utf-8-sig') as f:
+                    w = csv.writer(f, delimiter=';')
+                    w.writerow(['Serie', 'Episodio', 'Situacao', 'Estreia', 'Link'])
+                    for r in alvo:
+                        w.writerow([r['serie'], ext.se_txt(r['t'], r['e']), r['tipo'], r['data'], r['url']])
+            else:
+                with open(destino, 'w', encoding='utf-8') as f:
+                    f.write(ext.texto_links(alvo) + '\n')
+        except OSError as e:
+            messagebox.showerror('Salvar', str(e), parent=self)
+            return
+        self.var_msg.set(f'{len(alvo)} linha(s) salva(s) em {destino}')
+
+    def abrir(self):
+        import webbrowser
+        sel = [r for r in self._alvo() if r['url']][:10 if not self.arv.selection() else 25]
+        if not sel:
+            self.var_msg.set('Nenhum link para abrir.')
+            return
+        if len(sel) > 5 and not messagebox.askyesno('Abrir no navegador', f'Abrir {len(sel)} paginas no navegador?', parent=self):
+            return
+        for r in sel:
+            webbrowser.open(r['url'])
+
+
 class Biblioteca(ttk.Frame if tk else object):
     """Aba 'Para assistir': um cartao por episodio (nome, temporada, episodio) com a opcao Assistida.
     Ao marcar, o video e a legenda sao removidos da pasta e a lista e atualizada."""
@@ -1409,6 +1531,7 @@ class Biblioteca(ttk.Frame if tk else object):
         ttk.Button(topo, text='Sincronizar com o Jellyfin', command=self.sync_jellyfin).pack(side='left', padx=(10, 0))
         ttk.Checkbutton(topo, text='So em andamento', variable=self.var_andamento,
                         command=self.desenhar).pack(side='left', padx=(14, 0))
+        ttk.Button(topo, text='Listar links...', command=self.listar_links).pack(side='left', padx=(14, 0))
         self.proximos = {}
         self._jf_ocupado = False
         self._jf_fila = queue.Queue()
@@ -1580,6 +1703,17 @@ class Biblioteca(ttk.Frame if tk else object):
         self.var_msg.set(f'{len(lista)} episodio(s) para assistir' + (f' (de {total})' if len(lista) != total else '')
                          + (f' em "{grupo}"' if grupo else '')
                          + f'.  Atualizado as {datetime.now():%H:%M:%S}.')
+
+    def listar_links(self):
+        """Janela com os links dos episodios para assistir, atrasados e futuros."""
+        if ext is None:
+            return
+        try:
+            eps = [e for e in listar_biblioteca(self.app.pasta)]
+        except OSError as e:
+            self.var_msg.set(f'Erro ao ler a pasta: {e}')
+            return
+        JanelaLinks(self.app, eps)
 
     def _jf_ep(self, ep):
         j = self.jf_eps.get(f"{ext.chave_serie(ep['serie'])}|{ep['temporada']}|{ep['episodio']}")
