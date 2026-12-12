@@ -44,6 +44,21 @@ def _tabela(master, colunas, altura=10, multiplo=False):
     return arv
 
 
+def _posicionar(win, larg, alt):
+    """Centraliza a janela sobre a principal e a mantem inteira na tela (fora da barra de tarefas)."""
+    win.update_idletasks()
+    sw, sh = win.winfo_screenwidth(), win.winfo_screenheight()
+    larg, alt = min(larg, sw - 40), min(alt, sh - 140)
+    try:
+        pai = win.master.winfo_toplevel()
+        x = pai.winfo_rootx() + (pai.winfo_width() - larg) // 2
+        y = pai.winfo_rooty() + (pai.winfo_height() - alt) // 2
+    except tk.TclError:
+        x, y = (sw - larg) // 2, (sh - alt) // 2
+    x, y = max(0, min(x, sw - larg)), max(0, min(y, sh - alt - 100))
+    win.geometry(f'{larg}x{alt}+{x}+{y}')
+
+
 class _Base(ttk.Frame):
     def __init__(self, master, app, logica):
         super().__init__(master)
@@ -170,12 +185,16 @@ class AbaSeries(_Base):
                 pdb.gravar_config(db, 'temporadas_' + r['chave'], json.dumps({str(t['t']): len(t['eps']) for t in temporadas}))
             except (OSError, ValueError):
                 pass
+            try:
+                self.app.aba_streaming.recarregar()
+            except Exception:
+                pass
         hoje = datetime.now().strftime('%Y-%m-%d')
         lancados = {t['t']: [e for e, d in t['eps'] if d and d <= hoje] for t in temporadas}
 
         win = tk.Toplevel(self)
         win.title('Marcar episodios vistos')
-        win.geometry('720x560')
+        _posicionar(win, 720, 560)
         win.transient(self.winfo_toplevel())
         try:
             ico = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'icone.ico')
@@ -598,7 +617,7 @@ class AbaSeries(_Base):
             return
         win = tk.Toplevel(self)
         win.title('Mudar grupo')
-        win.geometry('460x560')
+        _posicionar(win, 460, 560)
         win.transient(self.winfo_toplevel())
         try:
             ico = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'icone.ico')
@@ -667,7 +686,7 @@ class AbaSeries(_Base):
             grupos = ['Eu']
         win = tk.Toplevel(self)
         win.title('Adicionar series')
-        win.geometry('560x600')
+        _posicionar(win, 560, 600)
         win.transient(self.winfo_toplevel())
         try:
             ico = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'icone.ico')
