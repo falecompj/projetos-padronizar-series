@@ -730,6 +730,8 @@ class AbaSeries(_Base):
         ttk.Label(linha, text='Grupo (pasta):').pack(side='left')
         var_g = tk.StringVar(value='Eu' if 'Eu' in grupos else grupos[0])
         ttk.Combobox(linha, textvariable=var_g, values=grupos, state='readonly', width=18).pack(side='left', padx=6)
+        var_stream_add = tk.BooleanVar(value=False)
+        ttk.Checkbutton(win, text='Sao series de streaming (aparecem na aba Streaming; sem arquivos)', variable=var_stream_add).pack(anchor='w', padx=8)
         var_visto = tk.BooleanVar(value=True)
         ttk.Checkbutton(win, text='Ja assisti tudo ate o ultimo episodio lancado (grava so em "Ultimos vistos";\n'
                                   'NAO entra no historico de assistidos nem nas estatisticas do mes)', variable=var_visto).pack(anchor='w', padx=8)
@@ -776,6 +778,12 @@ class AbaSeries(_Base):
             except (OSError, ValueError) as e:
                 var_r.set(f'Nao gravou: {e}')
                 return
+            if var_stream_add.get():
+                try:
+                    fl = self._ler_lista('series_streaming') | {n.lower() for n in novas}
+                    pdb.gravar_config(db, 'series_streaming', '|'.join(sorted(fl)))
+                except (OSError, ValueError):
+                    pass
             self.recarregar()
             texto = f'{len(novas)} serie(s) adicionada(s) ao grupo "{grupo}" (ja estavam: {len(nomes) - len(novas)}). '
             chave = ext.tmdb_chave(self.envs())
@@ -1013,6 +1021,7 @@ class AbaStreaming(_Base):
         ttk.Button(barra, text='Atualizar', command=self.recarregar).pack(side='left')
         ttk.Button(barra, text='Marcar proximo como visto', command=self.marcar_proximo).pack(side='left', padx=6)
         ttk.Button(barra, text='Temporadas / mais opcoes...', command=self.mais_opcoes).pack(side='left')
+        ttk.Button(barra, text='Definir quais sao streaming...', command=self.definir_streaming).pack(side='left', padx=(6, 0))
         self.var_cont = tk.BooleanVar(value=True)
         ttk.Checkbutton(barra, text='Contar nas estatisticas do mes', variable=self.var_cont).pack(side='left', padx=12)
         self.var_alertas = tk.StringVar()
@@ -1094,6 +1103,75 @@ class AbaStreaming(_Base):
         except Exception:
             pass
         self.var_msg.set(f"{r['serie']}: {ext.se_txt(t, e)} marcado como visto.")
+
+    def definir_streaming(self):
+        """Marca/desmarca varias series como 'vistas por streaming', sem mexer em episodios."""
+        db = self.db
+        try:
+            with pdb.conexao(db) as c:
+                todas = [(r['chave'], r['serie']) for r in c.execute(
+                    'SELECT chave, serie FROM grupos WHERE ativo = 1 ORDER BY serie COLLATE NOCASE')]
+        except (OSError, ValueError) as e:
+            self.var_msg.set(f'Erro ao ler as series: {e}')
+            return
+        win = tk.Toplevel(self)
+        win.title('Quais series sao streaming')
+        win.transient(self.winfo_toplevel())
+        _posicionar(win, 460, 600)
+        try:
+            ico = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'icone.ico')
+            if os.path.exists(ico):
+                win.iconbitmap(ico)
+        except tk.TclError:
+            pass
+        ttk.Label(win, text='Selecione as series (Ctrl/Shift para varias) e use os botoes. [STREAMING] = ja marcada.', padding=8,
+                  wraplength=430).pack(anchor='w')
+        quadro = ttk.Frame(win, padding=(8, 0))
+        quadro.pack(fill='both', expand=True)
+        lista = tk.Listbox(quadro, selectmode='extended', font=('Segoe UI', 10), exportselection=False)
+        sb = ttk.Scrollbar(quadro, orient='vertical', command=lista.yview)
+        lista.configure(yscrollcommand=sb.set)
+        lista.pack(side='left', fill='both', expand=True)
+        sb.pack(side='right', fill='y')
+        var_r = tk.StringVar()
+        ttk.Label(win, textvariable=var_r, padding=(8, 4), wraplength=430).pack(anchor='w')
+
+        def desenhar():
+            marc = self._ler_lista('series_streaming')
+            sel = lista.curselection()
+            lista.delete(0, 'end')
+            for k, n in todas:
+                lista.insert('end', ('[STREAMING] ' if k in marc else '[ ]              ') + n)
+            for i in sel:
+                lista.selection_set(i)
+
+        def aplicar(ligar):
+            idx = lista.curselection()
+            if not idx:
+                var_r.set('Selecione ao menos uma serie.')
+                return
+            marc = self._ler_lista('series_streaming')
+            for i in idx:
+                (marc.add if ligar else marc.discard)(todas[i][0])
+            try:
+                pdb.gravar_config(db, 'series_streaming', '|'.join(sorted(marc)))
+            except (OSError, ValueError) as ex:
+                var_r.set(f'Nao gravou: {ex}')
+                return
+            var_r.set(f'{len(idx)} serie(s) ' + ('marcada(s) como streaming.' if ligar else 'tirada(s) do streaming.'))
+            desenhar()
+            self.recarregar()
+            try:
+                self.app.aba_series.recarregar()
+            except Exception:
+                pass
+
+        linha = ttk.Frame(win, padding=8)
+        linha.pack(fill='x')
+        ttk.Button(linha, text='Marcar como streaming', command=lambda: aplicar(True)).pack(side='left')
+        ttk.Button(linha, text='Tirar do streaming', command=lambda: aplicar(False)).pack(side='left', padx=6)
+        ttk.Button(linha, text='Fechar', command=win.destroy).pack(side='left')
+        desenhar()
 
     def mais_opcoes(self):
         r = self._selecionada()
