@@ -818,6 +818,33 @@ def montar_painel(series, eps, info, cal, ultimos, hoje=None, ativas=(), streami
     return sorted(linhas, key=lambda r: (rank.get(r['tag'], 2), r['serie'].lower()))
 
 
+def proximo_streaming(vt, c, contagem=None, hoje=None):
+    """Proximo episodio a ver de uma serie de streaming. vt=(t,e) do ultimo visto ou None; c = linha do calendario;
+    contagem = {temporada: n de episodios} (se conhecida). Devolve (proximo (t,e), texto, disponivel)."""
+    hoje = hoje or date.today()
+    contagem = contagem or {}
+    if not vt:
+        prox = (1, 1)
+    elif contagem.get(vt[0]) and vt[1] + 1 > contagem[vt[0]]:
+        prox = (vt[0] + 1, 1)
+    else:
+        prox = (vt[0], vt[1] + 1)
+    if not c or c.get('ult_t') is None or c.get('ult_e') is None:
+        return prox, 'sem dados: atualize o calendario (aba Series)', False
+    aired = (c['ult_t'], c['ult_e'])
+    if prox <= aired:
+        extra = ' (confira a temporada)' if vt and vt[0] < aired[0] and not contagem.get(vt[0]) else ''
+        return prox, 'DISPONIVEL para assistir' + extra, True
+    if (c.get('prox_t'), c.get('prox_e')) == prox and c.get('prox_data'):
+        d = _data(c['prox_data'])
+        dd = (d - hoje).days if d else None
+        quando = '' if dd is None or dd < 0 else (' (hoje)' if dd == 0 else (' (amanha)' if dd == 1 else f' (em {dd} dias)'))
+        return prox, f"Em dia. Proximo em {data_br(c['prox_data'])}{quando}", False
+    if (c.get('situacao') or '').lower() in ENCERRADA:
+        return prox, 'Em dia (serie encerrada)', False
+    return prox, 'Em dia. Sem data do proximo', False
+
+
 def proximos_por_serie(eps, ultimos):
     """{chave da serie: (temporada, episodio)} do proximo a assistir (para marcar o cartao em 'Para assistir')."""
     res = {}

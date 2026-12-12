@@ -4,6 +4,7 @@ mais o dialogo de ajuste de sincronia de legenda. So tkinter da biblioteca padra
 
 `app` = janela principal (.pasta, .biblioteca, .definir_alertas); `logica` = modulo padronizar_nomes_gui.
 Cores pensadas para daltonismo (laranja e azul) e sempre acompanhadas de texto."""
+import json
 import os
 import queue
 import re
@@ -164,6 +165,11 @@ class AbaSeries(_Base):
                 self.var_msg.set(f'TMDB indisponivel: {ex}')
             finally:
                 self.config(cursor='')
+        if temporadas:                                   # guarda o numero de episodios por temporada (usado na aba Streaming)
+            try:
+                pdb.gravar_config(db, 'temporadas_' + r['chave'], json.dumps({str(t['t']): len(t['eps']) for t in temporadas}))
+            except (OSError, ValueError):
+                pass
         hoje = datetime.now().strftime('%Y-%m-%d')
         lancados = {t['t']: [e for e, d in t['eps'] if d and d <= hoje] for t in temporadas}
 
@@ -959,6 +965,115 @@ def _tam_arquivo(caminho):
 
 
 # ====================================================================== aba Qualidade
+class AbaStreaming(_Base):
+    """'Para assistir' das series vistas por streaming (sem arquivo): proximo episodio, se ja foi lancado, onde assistir.
+    Marcar a serie como streaming: aba Series > caixa 'Vejo por streaming'."""
+
+    def __init__(self, master, app, logica):
+        super().__init__(master, app, logica)
+        self.por_iid = {}
+        barra = ttk.Frame(self, padding=(10, 10, 10, 4))
+        barra.pack(fill='x')
+        ttk.Button(barra, text='Atualizar', command=self.recarregar).pack(side='left')
+        ttk.Button(barra, text='Marcar proximo como visto', command=self.marcar_proximo).pack(side='left', padx=6)
+        ttk.Button(barra, text='Temporadas / mais opcoes...', command=self.mais_opcoes).pack(side='left')
+        self.var_cont = tk.BooleanVar(value=True)
+        ttk.Checkbutton(barra, text='Contar nas estatisticas do mes', variable=self.var_cont).pack(side='left', padx=12)
+        self.var_alertas = tk.StringVar()
+        ttk.Label(self, textvariable=self.var_alertas, padding=(10, 0), font=NEGRITO).pack(anchor='w')
+        self.arv = _tabela(self, [('serie', 'Serie', 220), ('grupo', 'Grupo', 100), ('visto', 'Ultimo visto', 85),
+                                  ('prox', 'Proximo', 80), ('quando', 'Situacao do proximo', 250), ('onde', 'Onde assistir', 260)], 14)
+        self.arv.quadro.pack(fill='both', expand=True, padx=10, pady=4)
+        self.arv.bind('<Double-1>', lambda e: self.marcar_proximo())
+        ttk.Label(self, padding=(10, 0), text='Para uma serie aparecer aqui: aba Series > selecione > marque "Vejo por streaming" > Salvar. '
+                                              'Clique duas vezes numa linha para marcar o proximo como visto.').pack(anchor='w')
+        self.rodape()
+
+    def recarregar(self):
+        db = self.db
+        try:
+            cfg = pdb.ler_dict(db, 'config')
+            marcadas = {x.strip().lower() for x in (cfg.get('series_streaming') or '').split('|') if x.strip()}
+            with pdb.conexao(db) as c:
+                grupos = {r['chave']: (r['serie'], r['valor']) for r in c.execute('SELECT chave, serie, valor FROM grupos WHERE ativo = 1')}
+            ultimos, info = pdb.ler_dict(db, 'ultimos_vistos'), pdb.ler_series_info(db)
+            cal, stream = pdb.ler_calendario(db), pdb.ler_streaming(db)
+        except (OSError, ValueError) as e:
+            self.var_msg.set(f'Erro ao ler o banco: {e}')
+            return
+        self.arv.delete(*self.arv.get_children())
+        self.por_iid, linhas = {}, []
+        for k in sorted(marcadas):
+            if k not in grupos or (info.get(k) or {}).get('status', 'acompanhando') != 'acompanhando':
+                continue
+            nome, grupo = grupos[k]
+            m = re.match(r'^S(\d+)E(\d+)$', (ultimos.get(k) or '').strip(), re.I)
+            vt = (int(m.group(1)), int(m.group(2))) if m and (m.group(1), m.group(2)) != ('00', '00') else None
+            try:
+                cont = {int(a): int(b) for a, b in json.loads(cfg.get('temporadas_' + k) or '{}').items()}
+            except (ValueError, TypeError, AttributeError):
+                cont = {}
+            prox, texto, disp = ext.proximo_streaming(vt, cal.get(k), cont)
+            linhas.append((0 if disp else 1, nome.lower(), k, nome, grupo, vt, prox, texto, disp,
+                           ext.provedores_curtos((stream.get(k) or {}).get('provedores') or '', 4)))
+        for i, (_o, _n, k, nome, grupo, vt, prox, texto, disp, onde) in enumerate(sorted(linhas)):
+            iid = f'w{i}'
+            self.por_iid[iid] = {'chave': k, 'serie': nome, 'vt': vt, 'prox': prox, 'disp': disp}
+            self.arv.insert('', 'end', iid=iid, tags=('novo',) if disp else (), values=(
+                nome, grupo, ext.se_txt(*vt) if vt else '-', ext.se_txt(*prox) if prox else '-', texto, onde))
+        self.arv.tag_configure('novo', foreground=LARANJA, font=NEGRITO)
+        self.var_alertas.set(f'{sum(1 for x in self.por_iid.values() if x["disp"])} serie(s) com episodio para assistir agora')
+        self.var_msg.set(f'{len(self.por_iid)} serie(s) de streaming.' if self.por_iid else
+                         'Nenhuma serie marcada como streaming ainda (aba Series > "Vejo por streaming").')
+        self.ajustar()
+
+    def ajustar(self):
+        ajustar_colunas(self.arv)
+
+    def _selecionada(self):
+        sel = self.arv.selection()
+        return self.por_iid.get(sel[0]) if sel else None
+
+    def marcar_proximo(self):
+        r = self._selecionada()
+        if not r:
+            self.var_msg.set('Selecione uma serie.')
+            return
+        if not r['disp'] or not r['prox']:
+            self.var_msg.set(f"{r['serie']}: o proximo episodio ainda nao foi lancado.")
+            return
+        t, e = r['prox']
+        db = self.db
+        try:
+            pdb.backup_tabela(db, 'ultimos_vistos')
+            pdb.salvar_linha(db, 'ultimos_vistos', r['serie'], f'S{t:02d}E{e:02d}', 1, None)
+            if self.var_cont.get():
+                pdb.registrar_assistidas(db, r['serie'], t, e, [('(streaming)', '(streaming)')])
+        except (OSError, ValueError) as ex:
+            self.var_msg.set(f'Nao gravou: {ex}')
+            return
+        self.recarregar()
+        try:
+            self.app.aba_series.recarregar()
+        except Exception:
+            pass
+        self.var_msg.set(f"{r['serie']}: {ext.se_txt(t, e)} marcado como visto.")
+
+    def mais_opcoes(self):
+        r = self._selecionada()
+        if not r:
+            self.var_msg.set('Selecione uma serie.')
+            return
+        aba = self.app.aba_series
+        aba.recarregar()
+        iid = next((i for i, x in aba.por_iid.items() if x['chave'] == r['chave']), None)
+        if not iid:
+            self.var_msg.set('Nao achei a serie na aba Series.')
+            return
+        aba.arv.selection_set(iid)
+        aba.marcar_streaming()
+
+
 class AbaQualidade(_Base):
     """Verifica a biblioteca: episodios faltando, videos duplicados e episodios que ja foram vistos mas continuam no disco.
     Nada e apagado sozinho: voce seleciona e confirma."""

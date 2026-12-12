@@ -648,6 +648,8 @@ class App(tk.Tk if tk else object):
         self._alertas = 0
         self.title(f'Controle de series  -  versao {VERSAO}')
         self.aplicar_icone()
+        self.bind_all('<Control-w>', self._fechar_janela)
+        self.bind_all('<Control-W>', self._fechar_janela)
         self.geometry('980x680')
         self.minsize(760, 520)
 
@@ -715,6 +717,8 @@ class App(tk.Tk if tk else object):
         self.abas.add(self.biblioteca, text='Para assistir')
         self.aba_series = padronizar_painel.AbaSeries(self.abas, self, mod)
         self.abas.add(self.aba_series, text='Series')
+        self.aba_streaming = padronizar_painel.AbaStreaming(self.abas, self, mod)
+        self.abas.add(self.aba_streaming, text='Streaming')
         self.aba_legendas = AbaLegendas(self.abas, self)
         self.abas.add(self.aba_legendas, text='Legendas')
         if legendas_busca is not None:
@@ -758,9 +762,22 @@ class App(tk.Tk if tk else object):
             registrar_erro(self.pasta, 'batimento', traceback.format_exc())
         self.after(60000, self._batimento)
 
+    def _fechar_janela(self, evento):
+        """Ctrl+W fecha a janela em foco (dialogo, lista de links etc.); na janela principal, fecha o programa."""
+        try:
+            top = evento.widget.winfo_toplevel()
+            cmd = top.protocol('WM_DELETE_WINDOW')
+            if cmd:
+                top.tk.call(cmd)
+            else:
+                top.destroy()
+        except tk.TclError:
+            pass
+        return 'break'
+
     def ao_trocar_aba(self, _evento=None):
         atual = self.abas.select()           # ao abrir a aba, le a pasta/banco de novo
-        for aba, acao in ((self.biblioteca, self.biblioteca.atualizar), (self.aba_series, self.aba_series.recarregar),
+        for aba, acao in ((self.biblioteca, self.biblioteca.atualizar), (self.aba_series, self.aba_series.recarregar), (self.aba_streaming, self.aba_streaming.recarregar),
                           (self.aba_legendas, self.aba_legendas.atualizar), (self.aba_estat, self.aba_estat.recarregar),
                           (self.aba_qualidade, self.aba_qualidade.recarregar), (self.manutencao, self.manutencao.recarregar)):
             if atual == str(aba):
