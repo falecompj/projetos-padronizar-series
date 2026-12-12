@@ -71,6 +71,14 @@ class _Base(ttk.Frame):
         self.logica.garantir_config(self.app.pasta)
         return self.logica.banco(self.app.pasta)
 
+    def _ler_lista(self, chave):
+        """Conjunto (minusculas) guardado na config do banco, separado por '|' (ex.: series_streaming, series_ativas)."""
+        try:
+            txt = pdb.ler_dict(self.db, 'config').get(chave) or ''
+        except (OSError, ValueError):
+            return set()
+        return {x.strip().lower() for x in txt.split('|') if x.strip()}
+
     def rodape(self):
         ttk.Label(self, textvariable=self.var_msg, anchor='w', padding=(10, 4), wraplength=950).pack(fill='x')
 
