@@ -88,6 +88,7 @@ class AbaSeries(_Base):
         ttk.Button(barra, text='Exportar calendario (.ics)...', command=self.exportar_ics).pack(side='left')
         ttk.Button(barra, text='Adicionar series...', command=self.adicionar_series).pack(side='left', padx=6)
         ttk.Button(barra, text='Mudar grupo...', command=self.mudar_grupo).pack(side='left')
+        ttk.Button(barra, text='Todas em exibicao', command=self.todas_em_exibicao).pack(side='left', padx=6)
         self.var_modo = tk.StringVar(value='cartoes')
         ttk.Label(barra, text='Ver como:').pack(side='left', padx=(12, 2))
         ttk.Radiobutton(barra, text='Cartoes', variable=self.var_modo, value='cartoes', command=self.trocar_modo).pack(side='left')
@@ -117,8 +118,34 @@ class AbaSeries(_Base):
         ttk.Combobox(f, textvariable=self.var_status, values=pdb.STATUS_SERIE, state='readonly', width=15).pack(side='left', padx=4)
         ttk.Label(f, text='Observacao:').pack(side='left', padx=(8, 0))
         ttk.Entry(f, textvariable=self.var_obs, width=34).pack(side='left', padx=4, fill='x', expand=True)
+        self.var_ativa = tk.BooleanVar(value=False)
+        ttk.Checkbutton(f, text='Em exibicao (ignorar "encerrada")', variable=self.var_ativa).pack(side='left', padx=(8, 0))
         ttk.Button(f, text='Salvar', command=self.salvar).pack(side='left', padx=6)
         self.rodape()
+
+    # ---- series que o TMDB marca como encerradas mas continuam no ar (lista manual, guardada na config do banco)
+    def _ler_ativas(self):
+        try:
+            txt = pdb.ler_dict(self.db, 'config').get('series_ativas') or ''
+        except (OSError, ValueError):
+            return set()
+        return {x.strip().lower() for x in txt.split('|') if x.strip()}
+
+    def _gravar_ativas(self, conj):
+        pdb.gravar_config(self.db, 'series_ativas', '|'.join(sorted(conj)))
+
+    def todas_em_exibicao(self):
+        """Passa a ignorar a situacao 'encerrada' do TMDB em todas as series que hoje aparecem como encerradas."""
+        cal = pdb.ler_calendario(self.db)
+        enc = {k for k, c in cal.items() if (c.get('situacao') or '').lower() in ext.ENCERRADA}
+        if not enc:
+            self.var_msg.set('Nenhuma serie aparece como encerrada.')
+            return
+        if not messagebox.askyesno('Em exibicao', f'{len(enc)} serie(s) aparecem como encerradas no TMDB. Tratar todas como em exibicao?'):
+            return
+        self._gravar_ativas(self._ler_ativas() | enc)
+        self.recarregar()
+        self.var_msg.set(f'{len(enc)} serie(s) agora tratadas como em exibicao.')
 
     # ---- dados
     def recarregar(self):
@@ -133,7 +160,7 @@ class AbaSeries(_Base):
         except OSError as e:
             self.var_msg.set(f'Erro ao ler a pasta: {e}')
             return
-        self.linhas = ext.montar_painel(series, eps, info, cal, ultimos)
+        self.linhas = ext.montar_painel(series, eps, info, cal, ultimos, ativas=self._ler_ativas())
         self.arv.delete(*self.arv.get_children())
         self.por_iid = {}
         for i, r in enumerate(self.linhas):
@@ -300,6 +327,7 @@ class AbaSeries(_Base):
         self.var_nome.set(r['serie'])
         self.var_status.set(r['status'])
         self.var_obs.set(r['obs'])
+        self.var_ativa.set(r['chave'] in self._ler_ativas())
 
     def salvar(self):
         nome = self.var_nome.get()
@@ -309,6 +337,9 @@ class AbaSeries(_Base):
         try:
             nota_antiga = next((r['nota'] for r in self.linhas if r['serie'] == nome), None)
             pdb.salvar_series_info(self.db, nome, self.var_status.get(), nota_antiga, self.var_obs.get())
+            ativas = self._ler_ativas()
+            (ativas.add if self.var_ativa.get() else ativas.discard)(nome.lower())
+            self._gravar_ativas(ativas)
         except (ValueError, tk.TclError) as e:
             self.var_msg.set(f'Nao salvou: {e}')
             return

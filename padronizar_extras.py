@@ -229,10 +229,12 @@ def tmdb_achar_serie(nome, chave):
     """Codigo TMDB da serie cujo nome (sem acentos/pontuacao) e igual ao procurado; None se nao achar com seguranca."""
     alvo = norm(nome)
     dados = _tmdb('/search/tv', chave, query=nome) or {}
-    for r in dados.get('results') or []:
-        if alvo in (norm(r.get('name')), norm(r.get('original_name'))):
-            return r.get('id')
-    return None
+    iguais = [r for r in dados.get('results') or [] if alvo in (norm(r.get('name')), norm(r.get('original_name')))]
+    if not iguais:
+        return None
+    # varias com o mesmo nome (ex.: "FBI", "Trinity"): fica a mais recente, que costuma ser a que ainda esta no ar
+    iguais.sort(key=lambda r: r.get('first_air_date') or '', reverse=True)
+    return iguais[0].get('id')
 
 
 def tmdb_info(tid, chave):
@@ -742,7 +744,7 @@ def faltantes(lst, vt):
 ENCERRADA = ('ended', 'canceled', 'cancelled')
 
 
-def montar_painel(series, eps, info, cal, ultimos, hoje=None):
+def montar_painel(series, eps, info, cal, ultimos, hoje=None, ativas=()):
     """Uma linha por serie. series = {chave: (nome, grupo)}; eps = listar_biblioteca; info = series_info;
     cal = calendario; ultimos = ler_ultimos_vistos. Cada linha: dict com
     serie, grupo, status, nota, obs, na_fila, visto, proximo, faltando, lanca, alerta, tag."""
@@ -763,6 +765,7 @@ def montar_painel(series, eps, info, cal, ultimos, hoje=None):
         prox = a_ver[0] if a_ver else None
         faltando = faltantes(lst, vt)
         c = cal.get(k)
+        encerrada = bool(c) and (c.get('situacao') or '').lower() in ENCERRADA and k not in ativas
         lanca, alerta, tag = '', '', ''
         novo = None
         if c and c.get('ult_t') is not None and c.get('ult_e') is not None:
@@ -776,14 +779,14 @@ def montar_painel(series, eps, info, cal, ultimos, hoje=None):
             dd = (d - hoje).days if d else None
             dias = '' if dd is None or dd < 0 else (' (hoje)' if dd == 0 else (' (amanha)' if dd == 1 else f' (em {dd} dias)'))
             lanca = f"{se_txt(c['prox_t'], c['prox_e'])} em {data_br(c['prox_data'])}{dias}"
-        elif c and (c.get('situacao') or '').lower() in ENCERRADA:
+        elif encerrada:
             lanca = 'serie encerrada'
         if status != 'acompanhando':
             tag = 'inativa'
         elif novo:
             alerta, tag = novo, 'novo'
         elif not a_ver:
-            if c and (c.get('situacao') or '').lower() in ENCERRADA:
+            if encerrada:
                 alerta = 'Encerrada: nada mais a assistir'
             else:
                 alerta, tag = 'SEM EPISODIO NA FILA', 'vazio'
