@@ -86,6 +86,7 @@ class AbaSeries(_Base):
         self.btn_cal = ttk.Button(barra, text='Atualizar calendario (TMDB)', command=lambda: self.atualizar_calendario())
         self.btn_cal.pack(side='left', padx=6)
         ttk.Button(barra, text='Exportar calendario (.ics)...', command=self.exportar_ics).pack(side='left')
+        ttk.Button(barra, text='Adicionar series...', command=self.adicionar_series).pack(side='left', padx=6)
         self.var_modo = tk.StringVar(value='cartoes')
         ttk.Label(barra, text='Ver como:').pack(side='left', padx=(12, 2))
         ttk.Radiobutton(barra, text='Cartoes', variable=self.var_modo, value='cartoes', command=self.trocar_modo).pack(side='left')
@@ -332,6 +333,102 @@ class AbaSeries(_Base):
         pais, com_stream = ext.tmdb_pais(self.envs()), av._sim(pdb.ler_dict(db, 'config').get('streaming'), True)
         threading.Thread(target=self._trabalho_calendario, args=(db, nomes, chave, estado, pais, com_stream), daemon=True).start()
         self.after(200, self._drenar)
+
+    def adicionar_series(self):
+        """Janela para incluir varias series de uma vez (uma por linha). Se existir `importar_series.txt` na pasta de configuracao
+        (_Organizador), a lista ja vem preenchida. Linhas com # sao ignoradas. Faz copia do banco antes de gravar."""
+        L = self.logica
+        pasta_cfg = L.dir_cfg(self.app.pasta)
+        arq = os.path.join(pasta_cfg, 'importar_series.txt')
+        try:
+            db = self.db
+            grupos = sorted({v for v in pdb.ler_dict(db, 'grupos').values() if v} | {
+                n for n in os.listdir(self.app.pasta) if os.path.isdir(os.path.join(self.app.pasta, n)) and not n.startswith('_')})
+        except OSError:
+            grupos = []
+        if not grupos:
+            grupos = ['Eu']
+        win = tk.Toplevel(self)
+        win.title('Adicionar series')
+        win.geometry('560x600')
+        win.transient(self.winfo_toplevel())
+        try:
+            ico = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'icone.ico')
+            if os.path.exists(ico):
+                win.iconbitmap(ico)
+        except tk.TclError:
+            pass
+        ttk.Label(win, text='Uma serie por linha (linhas com # sao ignoradas). Nao use ":" no nome.', padding=8).pack(anchor='w')
+        quadro = ttk.Frame(win, padding=(8, 0))
+        quadro.pack(fill='both', expand=True)
+        caixa = tk.Text(quadro, wrap='none', undo=True, font=('Segoe UI', 10))
+        sb = ttk.Scrollbar(quadro, orient='vertical', command=caixa.yview)
+        caixa.configure(yscrollcommand=sb.set)
+        caixa.pack(side='left', fill='both', expand=True)
+        sb.pack(side='right', fill='y')
+        if os.path.exists(arq):
+            try:
+                with open(arq, encoding='utf-8-sig') as f:
+                    caixa.insert('1.0', f.read())
+            except OSError:
+                pass
+        linha = ttk.Frame(win, padding=8)
+        linha.pack(fill='x')
+        ttk.Label(linha, text='Grupo (pasta):').pack(side='left')
+        var_g = tk.StringVar(value='Eu' if 'Eu' in grupos else grupos[0])
+        ttk.Combobox(linha, textvariable=var_g, values=grupos, state='readonly', width=18).pack(side='left', padx=6)
+        var_r = tk.StringVar()
+        ttk.Label(win, textvariable=var_r, padding=(8, 0), wraplength=520).pack(anchor='w')
+
+        def abrir():
+            nome = filedialog.askopenfilename(parent=win, title='Abrir lista', filetypes=[('Texto', '*.txt'), ('Todos', '*.*')])
+            if nome:
+                try:
+                    with open(nome, encoding='utf-8-sig') as f:
+                        caixa.delete('1.0', 'end')
+                        caixa.insert('1.0', f.read())
+                except OSError as e:
+                    var_r.set(f'Nao abriu: {e}')
+
+        def adicionar():
+            nomes = []
+            for t in caixa.get('1.0', 'end').splitlines():
+                t = t.strip()
+                if t and not t.startswith('#') and t.lower() not in [n.lower() for n in nomes]:
+                    nomes.append(t)
+            if not nomes:
+                var_r.set('Nenhuma serie na lista.')
+                return
+            ruins = [n for n in nomes if any(c in n for c in '\\/:*?"<>|')]
+            if ruins:
+                var_r.set('Nome com caractere invalido (\\ / : * ? " < > |): ' + ', '.join(ruins[:5]))
+                return
+            grupo = var_g.get()
+            try:
+                db = self.db
+                existentes = pdb.chaves_conhecidas(db, 'grupos')
+                conhecidas = {ext.chave_serie(c) for c in existentes}
+                novas = [n for n in nomes if n.lower() not in existentes and ext.chave_serie(n) not in conhecidas]
+                if not novas:
+                    var_r.set('Todas ja estao no controle.')
+                    return
+                os.makedirs(os.path.join(pasta_cfg, 'backups'), exist_ok=True)
+                pdb.copiar_banco(db, os.path.join(pasta_cfg, 'backups', f"padronizar_antes_de_adicionar_{datetime.now():%Y%m%d_%H%M%S}.db"))
+                with pdb.conexao(db) as c:
+                    c.executemany('INSERT OR IGNORE INTO grupos (chave, serie, valor, ativo) VALUES (?, ?, ?, 1)',
+                                  [(n.lower(), n, grupo) for n in novas])
+            except (OSError, ValueError) as e:
+                var_r.set(f'Nao gravou: {e}')
+                return
+            self.recarregar()
+            self.var_msg.set(f'{len(novas)} serie(s) adicionada(s) ao grupo "{grupo}" (ja estavam: {len(nomes) - len(novas)}). '
+                             f'Use "Atualizar calendario (TMDB)" para trazer lancamentos e onde assistir.')
+            var_r.set(self.var_msg.get())
+            caixa.delete('1.0', 'end')
+
+        ttk.Button(linha, text='Abrir .txt...', command=abrir).pack(side='left', padx=(10, 0))
+        ttk.Button(linha, text='Adicionar', command=adicionar).pack(side='left', padx=6)
+        ttk.Button(linha, text='Fechar', command=win.destroy).pack(side='left')
 
     def exportar_ics(self):
         """Grava um .ics com as estreias conhecidas (importe no Google Agenda: Configuracoes > Importar)."""
