@@ -377,8 +377,11 @@ class AbaSeries(_Base):
         ttk.Label(linha, text='Grupo (pasta):').pack(side='left')
         var_g = tk.StringVar(value='Eu' if 'Eu' in grupos else grupos[0])
         ttk.Combobox(linha, textvariable=var_g, values=grupos, state='readonly', width=18).pack(side='left', padx=6)
+        var_visto = tk.BooleanVar(value=True)
+        ttk.Checkbutton(win, text='Ja assisti tudo ate o ultimo episodio lancado (grava so em "Ultimos vistos";\n'
+                                  'NAO entra no historico de assistidos nem nas estatisticas do mes)', variable=var_visto).pack(anchor='w', padx=8)
         var_r = tk.StringVar()
-        ttk.Label(win, textvariable=var_r, padding=(8, 0), wraplength=520).pack(anchor='w')
+        ttk.Label(win, textvariable=var_r, padding=(8, 4), wraplength=520).pack(anchor='w')
 
         def abrir():
             nome = filedialog.askopenfilename(parent=win, title='Abrir lista', filetypes=[('Texto', '*.txt'), ('Todos', '*.*')])
@@ -421,14 +424,65 @@ class AbaSeries(_Base):
                 var_r.set(f'Nao gravou: {e}')
                 return
             self.recarregar()
-            self.var_msg.set(f'{len(novas)} serie(s) adicionada(s) ao grupo "{grupo}" (ja estavam: {len(nomes) - len(novas)}). '
-                             f'Use "Atualizar calendario (TMDB)" para trazer lancamentos e onde assistir.')
-            var_r.set(self.var_msg.get())
+            texto = f'{len(novas)} serie(s) adicionada(s) ao grupo "{grupo}" (ja estavam: {len(nomes) - len(novas)}). '
+            chave = ext.tmdb_chave(self.envs())
+            if var_visto.get() and chave:
+                texto += 'Consultando o TMDB para marcar o ultimo episodio visto de cada uma...'
+                self._marcar_ja_vistas(novas, chave, var_r)
+            elif var_visto.get():
+                texto += 'Sem TMDB_API_KEY no .env: nao deu para marcar o ultimo visto (use Manutencao > Ultimos vistos).'
+            else:
+                texto += 'Use "Atualizar calendario (TMDB)" para trazer lancamentos e onde assistir.'
+            self.var_msg.set(texto)
+            var_r.set(texto)
             caixa.delete('1.0', 'end')
 
         ttk.Button(linha, text='Abrir .txt...', command=abrir).pack(side='left', padx=(10, 0))
         ttk.Button(linha, text='Adicionar', command=adicionar).pack(side='left', padx=6)
         ttk.Button(linha, text='Fechar', command=win.destroy).pack(side='left')
+
+    def _marcar_ja_vistas(self, nomes, chave, var_r):
+        """Em segundo plano: consulta o TMDB, grava o calendario e define "Ultimos vistos" = ultimo episodio ja lancado.
+        So mexe na tabela ultimos_vistos (nada vai para assistidas, entao as estatisticas do mes nao mudam)."""
+        db = self.db
+        estado = pdb.ler_estado(db)
+        fila = queue.Queue()
+
+        def trabalho():
+            try:
+                _ok, erros, novos = ext.atualizar_calendario(db, nomes, chave, estado)
+                if novos:
+                    pdb.gravar_estado(db, novos)
+                cal = pdb.ler_calendario(db)
+                marcadas, sem = 0, [n for n, _t in erros]
+                pdb.backup_tabela(db, 'ultimos_vistos')
+                for n in nomes:
+                    r = cal.get(n.lower())
+                    if r and r.get('ult_t') and r.get('ult_e'):
+                        pdb.salvar_linha(db, 'ultimos_vistos', n, f"S{int(r['ult_t']):02d}E{int(r['ult_e']):02d}", 1, None)
+                        marcadas += 1
+                    elif n not in sem:
+                        sem.append(n)
+                fila.put(f'Ultimo visto definido em {marcadas} serie(s).' +
+                         (f' Sem dados no TMDB ({len(sem)}): ' + ', '.join(sem[:12]) + ('...' if len(sem) > 12 else '') if sem else ''))
+            except Exception as e:
+                fila.put(f'Nao consegui consultar o TMDB: {e}')
+
+        threading.Thread(target=trabalho, daemon=True).start()
+
+        def espera():
+            try:
+                t = fila.get_nowait()
+            except queue.Empty:
+                self.after(400, espera)
+                return
+            self.recarregar()
+            self.var_msg.set(t)
+            try:
+                var_r.set(t)
+            except tk.TclError:
+                pass
+        self.after(400, espera)
 
     def exportar_ics(self):
         """Grava um .ics com as estreias conhecidas (importe no Google Agenda: Configuracoes > Importar)."""
