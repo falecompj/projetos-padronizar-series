@@ -116,6 +116,7 @@ class AbaSeries(_Base):
         ttk.Button(barra, text='Marcar visto (streaming)...', command=self.marcar_streaming).pack(side='left', padx=6)
         ttk.Button(barra, text='Definir quais sao streaming...', command=lambda: self.app.aba_streaming.definir_streaming()).pack(side='left')
         ttk.Button(barra, text='Todas em exibicao', command=self.todas_em_exibicao).pack(side='left', padx=6)
+        ttk.Button(barra, text='Remover serie...', command=self.remover_serie).pack(side='left')
         self.var_modo = tk.StringVar(value='cartoes')
         ttk.Label(barra, text='Ver como:').pack(side='left', padx=(12, 2))
         ttk.Radiobutton(barra, text='Cartoes', variable=self.var_modo, value='cartoes', command=self.trocar_modo).pack(side='left')
@@ -397,6 +398,40 @@ class AbaSeries(_Base):
             idx = next((i for i, t in enumerate(temporadas) if t['t'] >= max(vt_t, 1)), 0)
             lista_t.selection_set(idx)
             ep_sel()
+
+    def remover_serie(self):
+        """Tira a serie selecionada do controle (tabela de grupos). Faz copia do banco antes; nao apaga videos nem historico."""
+        sel = self.arv.selection()
+        if not sel or sel[0] not in self.por_iid:
+            messagebox.showinfo('Remover serie', 'Selecione uma serie (clique no cartao ou na linha).')
+            return
+        r = self.por_iid[sel[0]]
+        nome, chave = r['serie'], r['chave']
+        if not messagebox.askyesno('Remover serie', f'Remover "{nome}" do controle?\n\nOs videos e o historico de assistidos NAO sao apagados. '
+                                                    'Uma copia do banco e guardada antes.\nSe a serie ainda tiver pasta em C:\\Series, ela pode '
+                                                    'continuar aparecendo por causa da pasta.'):
+            return
+        db = self.db
+        try:
+            pasta_cfg = self.logica.dir_cfg(self.app.pasta)
+            os.makedirs(os.path.join(pasta_cfg, 'backups'), exist_ok=True)
+            pdb.copiar_banco(db, os.path.join(pasta_cfg, 'backups', f"padronizar_antes_de_remover_{datetime.now():%Y%m%d_%H%M%S}.db"))
+            pdb.backup_tabela(db, 'grupos')
+            pdb.excluir_linha(db, 'grupos', chave)
+            for lista in ('series_streaming', 'series_ativas'):
+                atual = self._ler_lista(lista)
+                if chave in atual:
+                    atual.discard(chave)
+                    pdb.gravar_config(db, lista, '|'.join(sorted(atual)))
+        except (OSError, ValueError) as e:
+            self.var_msg.set(f'Nao removeu: {e}')
+            return
+        self.recarregar()
+        try:
+            self.app.aba_streaming.recarregar()
+        except Exception:
+            pass
+        self.var_msg.set(f'"{nome}" removida do controle.  ' + self.var_msg.get())
 
     def todas_em_exibicao(self):
         """Passa a ignorar a situacao 'encerrada' do TMDB em todas as series que hoje aparecem como encerradas."""
