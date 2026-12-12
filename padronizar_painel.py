@@ -87,6 +87,7 @@ class AbaSeries(_Base):
         self.btn_cal.pack(side='left', padx=6)
         ttk.Button(barra, text='Exportar calendario (.ics)...', command=self.exportar_ics).pack(side='left')
         ttk.Button(barra, text='Adicionar series...', command=self.adicionar_series).pack(side='left', padx=6)
+        ttk.Button(barra, text='Mudar grupo...', command=self.mudar_grupo).pack(side='left')
         self.var_modo = tk.StringVar(value='cartoes')
         ttk.Label(barra, text='Ver como:').pack(side='left', padx=(12, 2))
         ttk.Radiobutton(barra, text='Cartoes', variable=self.var_modo, value='cartoes', command=self.trocar_modo).pack(side='left')
@@ -333,6 +334,72 @@ class AbaSeries(_Base):
         pais, com_stream = ext.tmdb_pais(self.envs()), av._sim(pdb.ler_dict(db, 'config').get('streaming'), True)
         threading.Thread(target=self._trabalho_calendario, args=(db, nomes, chave, estado, pais, com_stream), daemon=True).start()
         self.after(200, self._drenar)
+
+    def mudar_grupo(self):
+        """Janela para mover series ja cadastradas de grupo (ex.: de "Eu" para "Eu e Esposa"). Selecione varias com Ctrl/Shift."""
+        try:
+            db = self.db
+            with pdb.conexao(db) as c:
+                linhas = c.execute('SELECT serie, valor FROM grupos WHERE ativo=1 ORDER BY serie COLLATE NOCASE').fetchall()
+            grupos = sorted({v for _, v in linhas if v} | {
+                n for n in os.listdir(self.app.pasta) if os.path.isdir(os.path.join(self.app.pasta, n)) and not n.startswith('_')})
+        except (OSError, ValueError) as e:
+            messagebox.showerror('Mudar grupo', f'Nao consegui ler as series: {e}')
+            return
+        win = tk.Toplevel(self)
+        win.title('Mudar grupo')
+        win.geometry('460x560')
+        win.transient(self.winfo_toplevel())
+        try:
+            ico = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'icone.ico')
+            if os.path.exists(ico):
+                win.iconbitmap(ico)
+        except tk.TclError:
+            pass
+        ttk.Label(win, text='Selecione as series (Ctrl/Shift para varias) e escolha o novo grupo.', padding=8).pack(anchor='w')
+        quadro = ttk.Frame(win, padding=(8, 0))
+        quadro.pack(fill='both', expand=True)
+        lista = tk.Listbox(quadro, selectmode='extended', font=('Segoe UI', 10), exportselection=False)
+        sb = ttk.Scrollbar(quadro, orient='vertical', command=lista.yview)
+        lista.configure(yscrollcommand=sb.set)
+        lista.pack(side='left', fill='both', expand=True)
+        sb.pack(side='right', fill='y')
+        nomes = []
+        for nome, g in linhas:
+            nomes.append(nome)
+            lista.insert('end', f'{nome}  [{g or "-"}]')
+        linha = ttk.Frame(win, padding=8)
+        linha.pack(fill='x')
+        ttk.Label(linha, text='Novo grupo:').pack(side='left')
+        var_g = tk.StringVar(value='Eu e Esposa' if 'Eu e Esposa' in grupos else grupos[0])
+        ttk.Combobox(linha, textvariable=var_g, values=grupos, state='readonly', width=18).pack(side='left', padx=6)
+        var_r = tk.StringVar()
+        ttk.Label(win, textvariable=var_r, padding=(8, 0), wraplength=430).pack(anchor='w')
+
+        def aplicar():
+            escolhidas = [nomes[i] for i in lista.curselection()]
+            if not escolhidas:
+                var_r.set('Selecione ao menos uma serie.')
+                return
+            grupo = var_g.get()
+            try:
+                pasta_cfg = self.logica.dir_cfg(self.app.pasta)
+                os.makedirs(os.path.join(pasta_cfg, 'backups'), exist_ok=True)
+                pdb.copiar_banco(db, os.path.join(pasta_cfg, 'backups', f"padronizar_antes_de_mudar_grupo_{datetime.now():%Y%m%d_%H%M%S}.db"))
+                with pdb.conexao(db) as c:
+                    c.executemany('UPDATE grupos SET valor=? WHERE serie=?', [(grupo, n) for n in escolhidas])
+            except (OSError, ValueError) as e:
+                var_r.set(f'Nao gravou: {e}')
+                return
+            self.recarregar()
+            for i in lista.curselection():
+                lista.delete(i)
+                lista.insert(i, f'{nomes[i]}  [{grupo}]')
+            lista.selection_clear(0, 'end')
+            var_r.set(f'{len(escolhidas)} serie(s) movida(s) para "{grupo}".')
+
+        ttk.Button(linha, text='Mudar grupo', command=aplicar).pack(side='left', padx=(10, 0))
+        ttk.Button(linha, text='Fechar', command=win.destroy).pack(side='left', padx=6)
 
     def adicionar_series(self):
         """Janela para incluir varias series de uma vez (uma por linha). Se existir `importar_series.txt` na pasta de configuracao
