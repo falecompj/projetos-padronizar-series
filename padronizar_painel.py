@@ -327,6 +327,14 @@ class AbaSeries(_Base):
             gravar(int(m.group(1)), int(m.group(2)))
 
         ttk.Button(b2, text='Marcar', command=manual).pack(side='left')
+
+        def copiar_para_campo(_e=None):
+            # o campo "digite" acompanha o episodio clicado, para o botao Marcar nao usar um valor antigo
+            s_t, s_e = lista_t.curselection(), lista_e.curselection()
+            if s_t and s_e:
+                var_ep.set(ext.se_txt(temporadas[s_t[0]]['t'], temporadas[s_t[0]]['eps'][s_e[0]][0]))
+
+        lista_e.bind('<<ListboxSelect>>', copiar_para_campo)
         ttk.Button(b2, text='Fechar', command=win.destroy).pack(side='right')
         desenhar()
         if temporadas:
