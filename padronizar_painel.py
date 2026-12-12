@@ -302,6 +302,10 @@ class AbaSeries(_Base):
                 return
             pos['vt'] = (t, e)
             self.recarregar()
+            try:
+                self.app.aba_streaming.recarregar()
+            except Exception:
+                pass
             var_r.set(f'{nome}: posicao agora em {ext.se_txt(t, e) if (t, e) != (0, 0) else "nada visto"}.')
             desenhar()
 
@@ -1019,35 +1023,63 @@ def _tam_arquivo(caminho):
 
 # ====================================================================== aba Qualidade
 class AbaStreaming(_Base):
-    """'Para assistir' das series vistas por streaming (sem arquivo): proximo episodio, se ja foi lancado, onde assistir.
-    Marcar a serie como streaming: aba Series > caixa 'Vejo por streaming'."""
+    """'Para assistir' das series vistas por streaming (sem arquivo), no mesmo formato da aba Para assistir: abas por grupo e um
+    cartao por serie com o proximo episodio, se ja foi lancado e onde assistir. Marcar a serie como streaming:
+    aba Series > 'Definir quais sao streaming...'."""
+    LARGURA = 330
 
     def __init__(self, master, app, logica):
         super().__init__(master, app, logica)
-        self.por_iid = {}
-        barra = ttk.Frame(self, padding=(10, 10, 10, 4))
-        barra.pack(fill='x')
-        ttk.Button(barra, text='Atualizar', command=self.recarregar).pack(side='left')
-        ttk.Button(barra, text='Marcar proximo como visto', command=self.marcar_proximo).pack(side='left', padx=6)
-        ttk.Button(barra, text='Temporadas / mais opcoes...', command=self.mais_opcoes).pack(side='left')
-        ttk.Button(barra, text='Definir quais sao streaming...', command=self.definir_streaming).pack(side='left', padx=(6, 0))
+        self.linhas = []
+        self._abas, self._montando, self.colunas, self._imgs = [], False, 0, {}
+        self.var_busca = tk.StringVar()
+        self.var_so_disp = tk.BooleanVar(value=True)
         self.var_cont = tk.BooleanVar(value=True)
-        ttk.Checkbutton(barra, text='Contar nas estatisticas do mes', variable=self.var_cont).pack(side='left', padx=12)
-        self.var_alertas = tk.StringVar()
-        ttk.Label(self, textvariable=self.var_alertas, padding=(10, 0), font=NEGRITO).pack(anchor='w')
-        self.arv = _tabela(self, [('serie', 'Serie', 220), ('grupo', 'Grupo', 100), ('visto', 'Ultimo visto', 85),
-                                  ('prox', 'Proximo', 80), ('quando', 'Situacao do proximo', 250), ('onde', 'Onde assistir', 260)], 14)
-        self.arv.quadro.pack(fill='both', expand=True, padx=10, pady=4)
-        self.arv.bind('<Double-1>', lambda e: self.marcar_proximo())
-        ttk.Label(self, padding=(10, 0), text='Para uma serie aparecer aqui: aba Series > selecione > marque "Vejo por streaming" > Salvar. '
-                                              'Clique duas vezes numa linha para marcar o proximo como visto.').pack(anchor='w')
+        self.var_total = tk.StringVar()
+        topo = ttk.Frame(self, padding=(10, 10, 10, 4))
+        topo.pack(fill='x')
+        ttk.Label(topo, text='Buscar:').pack(side='left')
+        ttk.Entry(topo, textvariable=self.var_busca, width=26).pack(side='left', padx=6)
+        self.var_busca.trace_add('write', lambda *_: self.desenhar())
+        ttk.Button(topo, text='Atualizar', command=self.recarregar).pack(side='left')
+        ttk.Checkbutton(topo, text='So os disponiveis para assistir', variable=self.var_so_disp,
+                        command=self.desenhar).pack(side='left', padx=(14, 0))
+        ttk.Checkbutton(topo, text='Contar nas estatisticas do mes', variable=self.var_cont).pack(side='left', padx=10)
+        ttk.Button(topo, text='Definir quais sao streaming...', command=self.definir_streaming).pack(side='left', padx=(10, 0))
+        ttk.Label(self, textvariable=self.var_total, font=('Segoe UI', 10, 'bold'), padding=(10, 0, 10, 2)).pack(fill='x')
+        self.abas_grupo = ttk.Notebook(self)
+        self.abas_grupo.pack(fill='x', padx=10)
+        self.abas_grupo.bind('<<NotebookTabChanged>>', lambda e: None if self._montando else self.desenhar())
+        corpo = ttk.Frame(self)
+        corpo.pack(fill='both', expand=True, padx=10, pady=6)
+        self.canvas = tk.Canvas(corpo, highlightthickness=0)
+        sb = ttk.Scrollbar(corpo, orient='vertical', command=self.canvas.yview)
+        self.canvas.configure(yscrollcommand=sb.set)
+        sb.pack(side='right', fill='y')
+        self.canvas.pack(side='left', fill='both', expand=True)
+        self.area = ttk.Frame(self.canvas)
+        self.janela = self.canvas.create_window((0, 0), window=self.area, anchor='nw')
+        self.area.bind('<Configure>', lambda e: self.canvas.configure(scrollregion=self.canvas.bbox('all')))
+        self.canvas.bind('<Configure>', self._ao_redimensionar)
+        self.canvas.bind('<Enter>', lambda e: self.canvas.bind_all('<MouseWheel>', self._rolar))
+        self.canvas.bind('<Leave>', lambda e: self.canvas.unbind_all('<MouseWheel>'))
+        ttk.Label(self, text='Para uma serie aparecer aqui: "Definir quais sao streaming..." (aqui ou na aba Series).',
+                  padding=(10, 0)).pack(anchor='w')
         self.rodape()
+
+    def _rolar(self, e):
+        self.canvas.yview_scroll(-1 if e.delta > 0 else 1, 'units')
+
+    def _ao_redimensionar(self, e):
+        self.canvas.itemconfigure(self.janela, width=e.width)
+        if max(1, e.width // (self.LARGURA + 12)) != self.colunas:
+            self.desenhar()
 
     def recarregar(self):
         db = self.db
         try:
             cfg = pdb.ler_dict(db, 'config')
-            marcadas = {x.strip().lower() for x in (cfg.get('series_streaming') or '').split('|') if x.strip()}
+            marcadas = self._ler_lista('series_streaming')
             with pdb.conexao(db) as c:
                 grupos = {r['chave']: (r['serie'], r['valor']) for r in c.execute('SELECT chave, serie, valor FROM grupos WHERE ativo = 1')}
             ultimos, info = pdb.ler_dict(db, 'ultimos_vistos'), pdb.ler_series_info(db)
@@ -1055,8 +1087,13 @@ class AbaStreaming(_Base):
         except (OSError, ValueError) as e:
             self.var_msg.set(f'Erro ao ler o banco: {e}')
             return
-        self.arv.delete(*self.arv.get_children())
-        self.por_iid, linhas = {}, []
+        bib = getattr(self.app, 'biblioteca', None)
+        if bib is not None and not getattr(bib, 'posters', None):
+            try:
+                bib.carregar_jf()                          # poster/nota/ano que o Jellyfin ja trouxe (so leitura do banco)
+            except Exception:
+                pass
+        self.linhas = []
         for k in sorted(marcadas):
             if k not in grupos or (info.get(k) or {}).get('status', 'acompanhando') != 'acompanhando':
                 continue
@@ -1068,33 +1105,102 @@ class AbaStreaming(_Base):
             except (ValueError, TypeError, AttributeError):
                 cont = {}
             prox, texto, disp = ext.proximo_streaming(vt, cal.get(k), cont)
-            linhas.append((0 if disp else 1, nome.lower(), k, nome, grupo, vt, prox, texto, disp,
-                           ext.provedores_curtos((stream.get(k) or {}).get('provedores') or '', 4)))
-        for i, (_o, _n, k, nome, grupo, vt, prox, texto, disp, onde) in enumerate(sorted(linhas)):
-            iid = f'w{i}'
-            self.por_iid[iid] = {'chave': k, 'serie': nome, 'vt': vt, 'prox': prox, 'disp': disp}
-            self.arv.insert('', 'end', iid=iid, tags=('novo',) if disp else (), values=(
-                nome, grupo, ext.se_txt(*vt) if vt else '-', ext.se_txt(*prox) if prox else '-', texto, onde))
-        self.arv.tag_configure('novo', foreground=LARANJA, font=NEGRITO)
-        self.var_alertas.set(f'{sum(1 for x in self.por_iid.values() if x["disp"])} serie(s) com episodio para assistir agora')
-        self.var_msg.set(f'{len(self.por_iid)} serie(s) de streaming.' if self.por_iid else
-                         'Nenhuma serie marcada como streaming ainda (aba Series > "Vejo por streaming").')
-        self.ajustar()
+            self.linhas.append({'chave': k, 'serie': nome, 'grupo': grupo, 'vt': vt, 'prox': prox, 'texto': texto, 'disp': disp,
+                                'onde': ext.provedores_curtos((stream.get(k) or {}).get('provedores') or '', 4)})
+        self.linhas.sort(key=lambda x: (0 if x['disp'] else 1, x['serie'].lower()))
+        self._montar_abas_grupo()
+        self.desenhar()
 
-    def ajustar(self):
-        ajustar_colunas(self.arv)
+    def _grupo_atual(self):
+        try:
+            i = self.abas_grupo.index(self.abas_grupo.select())
+        except tk.TclError:
+            return None
+        return self._abas[i - 1] if 0 < i <= len(self._abas) else None
 
-    def _selecionada(self):
-        sel = self.arv.selection()
-        return self.por_iid.get(sel[0]) if sel else None
+    def _montar_abas_grupo(self):
+        cont = {}
+        for x in self.linhas:
+            cont[x['grupo']] = cont.get(x['grupo'], 0) + 1
+        nomes = sorted(cont, key=lambda n: (n.lower() != 'eu', n.lower() != 'eu e esposa', n.lower()))
+        atual = self._grupo_atual()
+        self._montando = True
+        try:
+            if nomes != self._abas or len(self.abas_grupo.tabs()) != len(nomes) + 1:
+                for t in self.abas_grupo.tabs():
+                    self.abas_grupo.forget(t)
+                self._abas = nomes
+                for _ in range(len(nomes) + 1):
+                    self.abas_grupo.add(ttk.Frame(self.abas_grupo, height=1), text='')
+                if atual in nomes:
+                    self.abas_grupo.select(nomes.index(atual) + 1)
+            self.abas_grupo.tab(0, text=f'Todos ({len(self.linhas)})')
+            for i, g in enumerate(nomes, start=1):
+                self.abas_grupo.tab(i, text=f'{g} ({cont[g]})')
+        finally:
+            self._montando = False
 
-    def marcar_proximo(self):
-        r = self._selecionada()
-        if not r:
-            self.var_msg.set('Selecione uma serie.')
-            return
-        if not r['disp'] or not r['prox']:
-            self.var_msg.set(f"{r['serie']}: o proximo episodio ainda nao foi lancado.")
+    def desenhar(self):
+        for w in self.area.winfo_children():
+            w.destroy()
+        busca, grupo = self.var_busca.get().strip().lower(), self._grupo_atual()
+        lista = [x for x in self.linhas if busca in x['serie'].lower() and (grupo is None or x['grupo'] == grupo)]
+        ocultas = 0
+        if self.var_so_disp.get():
+            ocultas = sum(1 for x in lista if not x['disp'])
+            lista = [x for x in lista if x['disp']]
+        self.colunas = max(1, self.canvas.winfo_width() // (self.LARGURA + 12))
+        for i in range(self.colunas):
+            self.area.columnconfigure(i, weight=1, uniform='cartao')
+        for n, x in enumerate(lista):
+            self._cartao(x).grid(row=n // self.colunas, column=n % self.colunas, padx=6, pady=6, sticky='nsew')
+        disp = sum(1 for x in self.linhas if x['disp'])
+        self.var_total.set(f'{disp} serie(s) com episodio para assistir agora   |   {len(self.linhas)} serie(s) de streaming')
+        self.var_msg.set(f'{len(lista)} serie(s) na tela' + (f' ({ocultas} sem episodio novo, ocultas: desmarque "So os disponiveis")' if ocultas else '')
+                         + (f' em "{grupo}"' if grupo else '') + f'.  Atualizado as {datetime.now():%H:%M:%S}.')
+
+    def _cartao(self, x):
+        bib = getattr(self.app, 'biblioteca', None)
+        c = ttk.Frame(self.area, relief='solid', borderwidth=3 if x['disp'] else 1, padding=10)
+        img = bib._poster(x['serie']) if bib is not None else None
+        col = 0
+        if img is not None:
+            tk.Label(c, image=img, borderwidth=0).grid(row=0, column=0, sticky='n', padx=(0, 10))
+            col = 1
+        corpo = ttk.Frame(c)
+        corpo.grid(row=0, column=col, sticky='nw')
+        larg = self.LARGURA - 24 - ((getattr(bib, 'POSTER_L', 110) + 10) if img is not None else 0)
+        sr = (bib.jf_series.get(ext.chave_serie(x['serie'])) if bib is not None else None) or {}
+        ttk.Label(corpo, text=('♥ ' if sr.get('favorita') else '') + x['serie'], font=('Segoe UI', 11, 'bold'),
+                  wraplength=larg, justify='left').pack(anchor='w')
+        info = [t for t in (str(sr['ano']) if sr.get('ano') else '', {'Continuing': 'em exibicao', 'Ended': 'encerrada'}.get(sr.get('situacao') or '', ''),
+                            f"nota {sr['nota']:.1f}" if sr.get('nota') else '') if t]
+        if info:
+            ttk.Label(corpo, text='  ·  '.join(info), foreground=CINZA, wraplength=larg).pack(anchor='w')
+        t, e = x['prox']
+        ttk.Label(corpo, text=f'Temporada {t}  ·  Episodio {e}').pack(anchor='w', pady=(4, 2))
+        if x['disp']:
+            ttk.Label(corpo, text='>> PROXIMO A ASSISTIR', foreground=AZUL, font=('Segoe UI', 9, 'bold')).pack(anchor='w', pady=(0, 2))
+            if '(' in x['texto']:
+                ttk.Label(corpo, text=x['texto'].split('(', 1)[1].rstrip(')').capitalize(), foreground=CINZA, wraplength=larg).pack(anchor='w')
+        else:
+            ttk.Label(corpo, text=x['texto'], foreground=CINZA, wraplength=larg).pack(anchor='w')
+        ttk.Label(corpo, text='Ultimo visto: ' + (ext.se_txt(*x['vt']) if x['vt'] else '-'), foreground=CINZA).pack(anchor='w')
+        if x['onde']:
+            ttk.Label(corpo, text='Onde assistir: ' + x['onde'], foreground=CINZA, wraplength=larg).pack(anchor='w')
+        var = tk.BooleanVar(value=False)
+        cb = ttk.Checkbutton(corpo, text='Assistida', variable=var, command=lambda: self.marcar_proximo(x, var))
+        if not x['disp']:
+            cb.state(['disabled'])
+        cb.pack(anchor='w', pady=(6, 0))
+        ttk.Button(corpo, text='Temporadas...', command=lambda: self.mais_opcoes(x)).pack(anchor='w', pady=(4, 0))
+        return c
+
+    def marcar_proximo(self, r, var=None):
+        if not r or not r['disp'] or not r['prox']:
+            self.var_msg.set('O proximo episodio ainda nao foi lancado.')
+            if var is not None:
+                var.set(False)
             return
         t, e = r['prox']
         db = self.db
@@ -1111,7 +1217,7 @@ class AbaStreaming(_Base):
             self.app.aba_series.recarregar()
         except Exception:
             pass
-        self.var_msg.set(f"{r['serie']}: {ext.se_txt(t, e)} marcado como visto.")
+        self.var_msg.set(f"{r['serie']} {ext.se_txt(t, e)}: marcada como assistida.  " + self.var_msg.get())
 
     def definir_streaming(self):
         """Marca/desmarca varias series como 'vistas por streaming', sem mexer em episodios."""
@@ -1182,11 +1288,7 @@ class AbaStreaming(_Base):
         ttk.Button(linha, text='Fechar', command=win.destroy).pack(side='left')
         desenhar()
 
-    def mais_opcoes(self):
-        r = self._selecionada()
-        if not r:
-            self.var_msg.set('Selecione uma serie.')
-            return
+    def mais_opcoes(self, r):
         aba = self.app.aba_series
         aba.recarregar()
         iid = next((i for i, x in aba.por_iid.items() if x['chave'] == r['chave']), None)
