@@ -220,6 +220,9 @@ class AbaSeries(_Base):
         sb.pack(side='right', fill='y')
         var_cont = tk.BooleanVar(value=True)
         ttk.Checkbutton(win, text='Contar nas estatisticas do mes (desmarque so para atualizar a posicao)', variable=var_cont).pack(anchor='w', padx=10)
+        var_tirar = tk.BooleanVar(value=True)
+        ttk.Checkbutton(win, text='Ao desmarcar/voltar, remover tambem das estatisticas as marcacoes feitas aqui (streaming)',
+                        variable=var_tirar).pack(anchor='w', padx=10)
         var_stream = tk.BooleanVar(value=r['chave'] in self._ler_lista('series_streaming'))
         ttk.Checkbutton(win, text='Vejo esta serie por streaming (sem arquivos): nao alertar "sem episodio na fila"',
                         variable=var_stream).pack(anchor='w', padx=10)
@@ -269,6 +272,10 @@ class AbaSeries(_Base):
                 else:
                     pdb.salvar_linha(db, 'ultimos_vistos', nome, f'S{t:02d}E{e:02d}', 1, None)
                 novos = 0
+                if var_tirar.get() and (t, e) < antigo:
+                    with pdb.conexao(db) as c:
+                        c.execute("DELETE FROM assistidas WHERE lower(serie)=? AND arquivo='(streaming)' "
+                                  "AND (temporada > ? OR (temporada = ? AND episodio > ?))", (nome.lower(), t, t, e))
                 if var_cont.get() and (t, e) > antigo:
                     alvo = [(tt['t'], ee) for tt in temporadas for ee, d in tt['eps']
                             if d and d <= hoje and antigo < (tt['t'], ee) <= (t, e)] or [(t, e)]
@@ -322,6 +329,15 @@ class AbaSeries(_Base):
             e = temporadas[s[0]]['eps'][se[0]][0]
             gravar(t, e - 1) if e > 1 else gravar(t - 1 if t > 1 else 0, max(lancados.get(t - 1, [0])) if t > 1 else 0)
 
+        def desmarcar_temporada():
+            s = lista_t.curselection()
+            if not s:
+                var_r.set('Selecione a temporada que quer desmarcar.')
+                return
+            t = temporadas[s[0]]['t']
+            ant = max(lancados.get(t - 1, [0])) if t > 1 else 0
+            gravar(t - 1 if t > 1 else 0, ant)
+
         def ate_ultimo():
             todos = [(t, e) for t, es in lancados.items() for e in es]
             if todos:
@@ -340,6 +356,7 @@ class AbaSeries(_Base):
         b2 = ttk.Frame(win, padding=10)
         b2.pack(fill='x')
         ttk.Button(b2, text='Marcar ate o ultimo lancado', command=ate_ultimo).pack(side='left')
+        ttk.Button(b2, text='Desmarcar temporada', command=desmarcar_temporada).pack(side='left', padx=6)
         ttk.Label(b2, text='   Ou digite:').pack(side='left')
         var_ep = tk.StringVar(value=ext.se_txt(pos['vt'][0], pos['vt'][1] + 1) if pos['vt'] != (0, 0) else 'S01E01')
         ttk.Entry(b2, textvariable=var_ep, width=9).pack(side='left', padx=4)
