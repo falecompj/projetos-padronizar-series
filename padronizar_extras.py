@@ -237,6 +237,22 @@ def tmdb_achar_serie(nome, chave):
     return iguais[0].get('id')
 
 
+def tmdb_temporadas(tid, chave):
+    """[{'t': n, 'eps': [(episodio, 'AAAA-MM-DD' ou '')]}] das temporadas 1..N (sem especiais) de uma serie."""
+    d = _tmdb(f'/tv/{int(tid)}', chave) or {}
+    saida = []
+    for t in d.get('seasons') or []:
+        n = t.get('season_number')
+        if not n:
+            continue
+        sd = _tmdb(f'/tv/{int(tid)}/season/{int(n)}', chave) or {}
+        eps = [(x.get('episode_number'), x.get('air_date') or '') for x in sd.get('episodes') or [] if x.get('episode_number')]
+        if not eps:
+            eps = [(i, '') for i in range(1, int(t.get('episode_count') or 0) + 1)]
+        saida.append({'t': int(n), 'eps': eps})
+    return saida
+
+
 def tmdb_info(tid, chave):
     """{'situacao', 'ult': {data,t,e}|None, 'prox': {data,t,e}|None} de uma serie."""
     d = _tmdb(f'/tv/{int(tid)}', chave) or {}

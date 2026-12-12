@@ -120,6 +120,8 @@ class AbaSeries(_Base):
         ttk.Combobox(f, textvariable=self.var_status, values=pdb.STATUS_SERIE, state='readonly', width=15).pack(side='left', padx=4)
         ttk.Label(f, text='Observacao:').pack(side='left', padx=(8, 0))
         ttk.Entry(f, textvariable=self.var_obs, width=34).pack(side='left', padx=4, fill='x', expand=True)
+        self.var_stream_aba = tk.BooleanVar(value=False)
+        ttk.Checkbutton(f, text='Vejo por streaming', variable=self.var_stream_aba).pack(side='left', padx=(8, 0))
         self.var_ativa = tk.BooleanVar(value=False)
         ttk.Checkbutton(f, text='Em exibicao (ignorar "encerrada")', variable=self.var_ativa).pack(side='left', padx=(8, 0))
         ttk.Button(f, text='Salvar', command=self.salvar).pack(side='left', padx=6)
@@ -140,21 +142,34 @@ class AbaSeries(_Base):
         pdb.gravar_config(self.db, 'series_ativas', '|'.join(sorted(conj)))
 
     def marcar_streaming(self):
-        """Marca episodios como vistos sem precisar de arquivo (series vistas por streaming)."""
+        """Marca episodios/temporadas como vistos sem precisar de arquivo (series vistas por streaming).
+        O 'ultimo visto' e uma posicao: marcar um episodio = ter visto tudo ate ele."""
         sel = self.arv.selection()
         if not sel or sel[0] not in self.por_iid:
             messagebox.showinfo('Marcar visto', 'Selecione uma serie (clique no cartao ou na linha).')
             return
         r = self.por_iid[sel[0]]
         nome, db = r['serie'], self.db
+        chave_tmdb = ext.tmdb_chave(self.envs())
         cal = pdb.ler_calendario(db).get(r['chave']) or {}
-        v = r['visto']
-        aired = (cal['ult_t'], cal['ult_e']) if cal.get('ult_t') is not None and cal.get('ult_e') is not None else None
-        prox = (v['s'], v['e'] + 1) if v else (1, 1)
-        if aired and prox > aired:
-            prox = aired
+        pos = {'vt': (r['visto']['s'], r['visto']['e']) if r['visto'] else (0, 0)}
+        temporadas = []
+        if chave_tmdb:
+            self.config(cursor='watch')
+            self.update_idletasks()
+            try:
+                tid = ext.tmdb_id_da_serie(nome, pdb.ler_estado(db), {r['chave']: cal}, chave_tmdb)
+                temporadas = ext.tmdb_temporadas(tid, chave_tmdb) if tid else []
+            except Exception as ex:                      # rede/TMDB: segue so com o campo manual
+                self.var_msg.set(f'TMDB indisponivel: {ex}')
+            finally:
+                self.config(cursor='')
+        hoje = datetime.now().strftime('%Y-%m-%d')
+        lancados = {t['t']: [e for e, d in t['eps'] if d and d <= hoje] for t in temporadas}
+
         win = tk.Toplevel(self)
-        win.title('Marcar episodio visto')
+        win.title('Marcar episodios vistos')
+        win.geometry('720x560')
         win.transient(self.winfo_toplevel())
         try:
             ico = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'icone.ico')
@@ -162,56 +177,163 @@ class AbaSeries(_Base):
                 win.iconbitmap(ico)
         except tk.TclError:
             pass
-        ttk.Label(win, text=nome, font=('Segoe UI', 11, 'bold'), padding=(10, 10, 10, 0)).pack(anchor='w')
-        ttk.Label(win, padding=(10, 2), text=f"Ultimo visto: {ext.se_txt(v['s'], v['e']) if v else '-'}    "
-                                            f"Ultimo lancado: {ext.se_txt(*aired) if aired else '(atualize o calendario)'}").pack(anchor='w')
-        linha = ttk.Frame(win, padding=10)
-        linha.pack(fill='x')
-        ttk.Label(linha, text='Episodio (SxxEyy):').pack(side='left')
-        var_ep = tk.StringVar(value=ext.se_txt(*prox))
-        ttk.Entry(linha, textvariable=var_ep, width=10).pack(side='left', padx=6)
+        ttk.Label(win, text=nome, font=('Segoe UI', 11, 'bold'), padding=(10, 8, 10, 0)).pack(anchor='w')
+        var_pos = tk.StringVar()
+        ttk.Label(win, textvariable=var_pos, padding=(10, 0)).pack(anchor='w')
+        meio = ttk.Frame(win, padding=10)
+        meio.pack(fill='both', expand=True)
+        esq = ttk.LabelFrame(meio, text='Temporadas', padding=4)
+        esq.pack(side='left', fill='y')
+        lista_t = tk.Listbox(esq, width=26, exportselection=False, font=('Segoe UI', 10))
+        lista_t.pack(fill='y', expand=True)
+        dir_ = ttk.LabelFrame(meio, text='Episodios da temporada', padding=4)
+        dir_.pack(side='left', fill='both', expand=True, padx=(10, 0))
+        lista_e = tk.Listbox(dir_, exportselection=False, font=('Segoe UI', 10))
+        sb = ttk.Scrollbar(dir_, orient='vertical', command=lista_e.yview)
+        lista_e.configure(yscrollcommand=sb.set)
+        lista_e.pack(side='left', fill='both', expand=True)
+        sb.pack(side='right', fill='y')
         var_cont = tk.BooleanVar(value=True)
-        ttk.Checkbutton(win, text='Contar nas estatisticas do mes (desmarque se for so para atualizar)', variable=var_cont).pack(anchor='w', padx=10)
-        var_stream = tk.BooleanVar(value=True)
-        ttk.Checkbutton(win, text='Esta serie e vista por streaming (sem arquivos): nao alertar "sem episodio na fila"',
+        ttk.Checkbutton(win, text='Contar nas estatisticas do mes (desmarque so para atualizar a posicao)', variable=var_cont).pack(anchor='w', padx=10)
+        var_stream = tk.BooleanVar(value=r['chave'] in self._ler_lista('series_streaming'))
+        ttk.Checkbutton(win, text='Vejo esta serie por streaming (sem arquivos): nao alertar "sem episodio na fila"',
                         variable=var_stream).pack(anchor='w', padx=10)
         var_r = tk.StringVar()
-        ttk.Label(win, textvariable=var_r, padding=10, wraplength=420).pack(anchor='w')
+        ttk.Label(win, textvariable=var_r, padding=(10, 4), wraplength=680).pack(anchor='w')
+        if not temporadas:
+            var_r.set('Sem lista de temporadas do TMDB (falta chave, internet ou serie nao encontrada). Use o campo SxxEyy abaixo.')
 
-        def gravar(t, e):
+        def visto(t, e):
+            return (t, e) <= pos['vt']
+
+        def desenhar():
+            vt = pos['vt']
+            var_pos.set('Ultimo visto: ' + (ext.se_txt(*vt) if vt != (0, 0) else '-'))
+            atual = lista_t.curselection()
+            lista_t.delete(0, 'end')
+            for t in temporadas:
+                lanc = lancados.get(t['t'], [])
+                vistos = sum(1 for e in lanc if visto(t['t'], e))
+                marca = '[X]' if lanc and vistos == len(lanc) else ('[~]' if vistos else '[ ]')
+                lista_t.insert('end', f"{marca} Temporada {t['t']}  ({vistos}/{len(lanc)})")
+            if atual:
+                lista_t.selection_set(atual[0])
+            ep_sel()
+
+        def ep_sel(_e=None):
+            s = lista_t.curselection()
+            ant = lista_e.curselection()
+            lista_e.delete(0, 'end')
+            if not s:
+                return
+            t = temporadas[s[0]]
+            for e, d in t['eps']:
+                marca = '[X]' if visto(t['t'], e) else '[ ]'
+                futuro = '' if d and d <= hoje else ('   (ainda nao lancado)' if d else '   (sem data)')
+                lista_e.insert('end', f"{marca} {ext.se_txt(t['t'], e)}   {ext.data_br(d) if d else ''}{futuro}")
+            if ant:
+                lista_e.selection_set(ant[0])
+
+        def gravar(t, e, contar_de=None):
+            """Grava a posicao (t,e). Para as estatisticas, cria uma linha por episodio lancado entre a posicao antiga e a nova."""
+            antigo = pos['vt']
             try:
                 pdb.backup_tabela(db, 'ultimos_vistos')
-                pdb.salvar_linha(db, 'ultimos_vistos', nome, f'S{t:02d}E{e:02d}', 1, None)
-                if var_cont.get():
-                    pdb.registrar_assistidas(db, nome, t, e, [('(streaming)', '(streaming)')])
+                if (t, e) == (0, 0):
+                    pdb.salvar_linha(db, 'ultimos_vistos', nome, 'S00E00', 0, None)
+                else:
+                    pdb.salvar_linha(db, 'ultimos_vistos', nome, f'S{t:02d}E{e:02d}', 1, None)
+                novos = 0
+                if var_cont.get() and (t, e) > antigo:
+                    alvo = [(tt['t'], ee) for tt in temporadas for ee, d in tt['eps']
+                            if d and d <= hoje and antigo < (tt['t'], ee) <= (t, e)] or [(t, e)]
+                    with pdb.conexao(db) as c:
+                        ja = {(a, b) for a, b in c.execute('SELECT temporada, episodio FROM assistidas WHERE lower(serie)=?', (nome.lower(),))}
+                    for a, b in alvo:
+                        if (a, b) not in ja:
+                            pdb.registrar_assistidas(db, nome, a, b, [('(streaming)', '(streaming)')])
+                            novos += 1
                 fl = self._ler_lista('series_streaming')
-                (fl.add if var_stream.get() else fl.discard)(nome.lower())
+                (fl.add if var_stream.get() else fl.discard)(r['chave'])
                 pdb.gravar_config(db, 'series_streaming', '|'.join(sorted(fl)))
             except (OSError, ValueError) as ex:
                 var_r.set(f'Nao gravou: {ex}')
                 return
+            pos['vt'] = (t, e)
             self.recarregar()
-            var_r.set(f'{nome}: marcado ate {ext.se_txt(t, e)}.')
-            self.var_msg.set(var_r.get())
+            var_r.set(f'{nome}: posicao agora em {ext.se_txt(t, e) if (t, e) != (0, 0) else "nada visto"}.')
+            desenhar()
 
-        def este():
+        def temporada_vista():
+            s = lista_t.curselection()
+            if not s:
+                var_r.set('Selecione uma temporada.')
+                return
+            t = temporadas[s[0]]['t']
+            lanc = lancados.get(t, [])
+            if not lanc:
+                var_r.set(f'A temporada {t} ainda nao tem episodio lancado.')
+                return
+            gravar(t, max(lanc))
+
+        def ate_episodio():
+            s, se = lista_t.curselection(), lista_e.curselection()
+            if not s or not se:
+                var_r.set('Selecione a temporada e o episodio.')
+                return
+            t = temporadas[s[0]]
+            e = t['eps'][se[0]][0]
+            if e not in lancados.get(t['t'], []):
+                var_r.set('Esse episodio ainda nao foi lancado.')
+                return
+            gravar(t['t'], e)
+
+        def voltar_antes():
+            s, se = lista_t.curselection(), lista_e.curselection()
+            if not s or not se:
+                var_r.set('Selecione a temporada e o episodio.')
+                return
+            t = temporadas[s[0]]['t']
+            e = temporadas[s[0]]['eps'][se[0]][0]
+            gravar(t, e - 1) if e > 1 else gravar(t - 1 if t > 1 else 0, max(lancados.get(t - 1, [0])) if t > 1 else 0)
+
+        def ate_ultimo():
+            todos = [(t, e) for t, es in lancados.items() for e in es]
+            if todos:
+                gravar(*max(todos))
+            elif cal.get('ult_t') is not None:
+                gravar(cal['ult_t'], cal['ult_e'])
+            else:
+                var_r.set('Sem dado de lancamento: use "Atualizar calendario (TMDB)".')
+
+        lista_t.bind('<<ListboxSelect>>', ep_sel)
+        b1 = ttk.Frame(win, padding=(10, 0))
+        b1.pack(fill='x')
+        ttk.Button(b1, text='Marcar temporada como vista', command=temporada_vista).pack(side='left')
+        ttk.Button(b1, text='Marcar ate o episodio selecionado', command=ate_episodio).pack(side='left', padx=6)
+        ttk.Button(b1, text='Voltar para antes do selecionado', command=voltar_antes).pack(side='left')
+        b2 = ttk.Frame(win, padding=10)
+        b2.pack(fill='x')
+        ttk.Button(b2, text='Marcar ate o ultimo lancado', command=ate_ultimo).pack(side='left')
+        ttk.Label(b2, text='   Ou digite:').pack(side='left')
+        var_ep = tk.StringVar(value=ext.se_txt(pos['vt'][0], pos['vt'][1] + 1) if pos['vt'] != (0, 0) else 'S01E01')
+        ttk.Entry(b2, textvariable=var_ep, width=9).pack(side='left', padx=4)
+
+        def manual():
             m = re.match(r'^\s*S(\d{1,2})E(\d{1,3})\s*$', var_ep.get(), re.I)
             if not m:
                 var_r.set('Escreva no formato S01E05.')
                 return
             gravar(int(m.group(1)), int(m.group(2)))
 
-        def ate_ultimo():
-            if not aired:
-                var_r.set('Sem dado de lancamento: use "Atualizar calendario (TMDB)" antes.')
-                return
-            gravar(*aired)
-
-        botoes = ttk.Frame(win, padding=(10, 0, 10, 10))
-        botoes.pack(fill='x')
-        ttk.Button(botoes, text='Marcar este episodio', command=este).pack(side='left')
-        ttk.Button(botoes, text='Marcar ate o ultimo lancado', command=ate_ultimo).pack(side='left', padx=6)
-        ttk.Button(botoes, text='Fechar', command=win.destroy).pack(side='left')
+        ttk.Button(b2, text='Marcar', command=manual).pack(side='left')
+        ttk.Button(b2, text='Fechar', command=win.destroy).pack(side='right')
+        desenhar()
+        if temporadas:
+            vt_t = pos['vt'][0]
+            idx = next((i for i, t in enumerate(temporadas) if t['t'] >= max(vt_t, 1)), 0)
+            lista_t.selection_set(idx)
+            ep_sel()
 
     def todas_em_exibicao(self):
         """Passa a ignorar a situacao 'encerrada' do TMDB em todas as series que hoje aparecem como encerradas."""
@@ -407,6 +529,7 @@ class AbaSeries(_Base):
         self.var_status.set(r['status'])
         self.var_obs.set(r['obs'])
         self.var_ativa.set(r['chave'] in self._ler_ativas())
+        self.var_stream_aba.set(r['chave'] in self._ler_lista('series_streaming'))
 
     def salvar(self):
         nome = self.var_nome.get()
@@ -419,6 +542,9 @@ class AbaSeries(_Base):
             ativas = self._ler_ativas()
             (ativas.add if self.var_ativa.get() else ativas.discard)(nome.lower())
             self._gravar_ativas(ativas)
+            fl = self._ler_lista('series_streaming')
+            (fl.add if self.var_stream_aba.get() else fl.discard)(nome.lower())
+            pdb.gravar_config(self.db, 'series_streaming', '|'.join(sorted(fl)))
         except (ValueError, tk.TclError) as e:
             self.var_msg.set(f'Nao salvou: {e}')
             return
