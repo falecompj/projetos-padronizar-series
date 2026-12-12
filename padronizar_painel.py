@@ -437,7 +437,19 @@ class AbaSeries(_Base):
             var_r.set(texto)
             caixa.delete('1.0', 'end')
 
-        ttk.Button(linha, text='Abrir .txt...', command=abrir).pack(side='left', padx=(10, 0))
+        def em_exibicao():
+            alt = os.path.join(pasta_cfg, 'importar_em_exibicao.txt')
+            try:
+                with open(alt, encoding='utf-8-sig') as f:
+                    caixa.delete('1.0', 'end')
+                    caixa.insert('1.0', f.read())
+                var_visto.set(False)
+                var_r.set('Lista "em exibicao" carregada; a caixa "Ja assisti tudo" foi desmarcada.')
+            except OSError:
+                var_r.set('Nao achei importar_em_exibicao.txt na pasta _Organizador.')
+
+        ttk.Button(linha, text='Carregar "em exibicao"', command=em_exibicao).pack(side='left', padx=(10, 0))
+        ttk.Button(linha, text='Abrir .txt...', command=abrir).pack(side='left', padx=(6, 0))
         ttk.Button(linha, text='Adicionar', command=adicionar).pack(side='left', padx=6)
         ttk.Button(linha, text='Fechar', command=win.destroy).pack(side='left')
 
