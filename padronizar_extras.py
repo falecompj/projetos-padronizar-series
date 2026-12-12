@@ -744,7 +744,7 @@ def faltantes(lst, vt):
 ENCERRADA = ('ended', 'canceled', 'cancelled')
 
 
-def montar_painel(series, eps, info, cal, ultimos, hoje=None, ativas=()):
+def montar_painel(series, eps, info, cal, ultimos, hoje=None, ativas=(), streaming=()):
     """Uma linha por serie. series = {chave: (nome, grupo)}; eps = listar_biblioteca; info = series_info;
     cal = calendario; ultimos = ler_ultimos_vistos. Cada linha: dict com
     serie, grupo, status, nota, obs, na_fila, visto, proximo, faltando, lanca, alerta, tag."""
@@ -773,7 +773,8 @@ def montar_painel(series, eps, info, cal, ultimos, hoje=None, ativas=()):
             tenho = max([(x['temporada'], x['episodio']) for x in lst] + ([vt] if vt else []), default=(0, 0))
             if aired > tenho:
                 qtd = f" ({aired[1] - tenho[1]} episodios a baixar)" if tenho[0] == aired[0] and aired[1] - tenho[1] > 1 else ''
-                novo = f"EP NOVO: {se_txt(*aired)} saiu em {data_br(c.get('ult_data'))}, nao esta na pasta{qtd}"
+                novo = (f"EP NOVO (streaming): {se_txt(*aired)} saiu em {data_br(c.get('ult_data'))}" if k in streaming else
+                        f"EP NOVO: {se_txt(*aired)} saiu em {data_br(c.get('ult_data'))}, nao esta na pasta{qtd}")
         if c and c.get('prox_t') is not None and c.get('prox_data'):
             d = _data(c['prox_data'])
             dd = (d - hoje).days if d else None
@@ -785,6 +786,8 @@ def montar_painel(series, eps, info, cal, ultimos, hoje=None, ativas=()):
             tag = 'inativa'
         elif novo:
             alerta, tag = novo, 'novo'
+        elif not a_ver and k in streaming:
+            alerta = 'Em dia (streaming)'
         elif not a_ver:
             if encerrada:
                 alerta = 'Encerrada: nada mais a assistir'

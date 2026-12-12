@@ -6,6 +6,7 @@ mais o dialogo de ajuste de sincronia de legenda. So tkinter da biblioteca padra
 Cores pensadas para daltonismo (laranja e azul) e sempre acompanhadas de texto."""
 import os
 import queue
+import re
 import threading
 import tkinter as tk
 from datetime import datetime
@@ -88,6 +89,7 @@ class AbaSeries(_Base):
         ttk.Button(barra, text='Exportar calendario (.ics)...', command=self.exportar_ics).pack(side='left')
         ttk.Button(barra, text='Adicionar series...', command=self.adicionar_series).pack(side='left', padx=6)
         ttk.Button(barra, text='Mudar grupo...', command=self.mudar_grupo).pack(side='left')
+        ttk.Button(barra, text='Marcar visto (streaming)...', command=self.marcar_streaming).pack(side='left', padx=6)
         ttk.Button(barra, text='Todas em exibicao', command=self.todas_em_exibicao).pack(side='left', padx=6)
         self.var_modo = tk.StringVar(value='cartoes')
         ttk.Label(barra, text='Ver como:').pack(side='left', padx=(12, 2))
@@ -124,15 +126,92 @@ class AbaSeries(_Base):
         self.rodape()
 
     # ---- series que o TMDB marca como encerradas mas continuam no ar (lista manual, guardada na config do banco)
-    def _ler_ativas(self):
+    def _ler_lista(self, chave):
         try:
-            txt = pdb.ler_dict(self.db, 'config').get('series_ativas') or ''
+            txt = pdb.ler_dict(self.db, 'config').get(chave) or ''
         except (OSError, ValueError):
             return set()
         return {x.strip().lower() for x in txt.split('|') if x.strip()}
 
+    def _ler_ativas(self):
+        return self._ler_lista('series_ativas')
+
     def _gravar_ativas(self, conj):
         pdb.gravar_config(self.db, 'series_ativas', '|'.join(sorted(conj)))
+
+    def marcar_streaming(self):
+        """Marca episodios como vistos sem precisar de arquivo (series vistas por streaming)."""
+        sel = self.arv.selection()
+        if not sel or sel[0] not in self.por_iid:
+            messagebox.showinfo('Marcar visto', 'Selecione uma serie (clique no cartao ou na linha).')
+            return
+        r = self.por_iid[sel[0]]
+        nome, db = r['serie'], self.db
+        cal = pdb.ler_calendario(db).get(r['chave']) or {}
+        v = r['visto']
+        aired = (cal['ult_t'], cal['ult_e']) if cal.get('ult_t') is not None and cal.get('ult_e') is not None else None
+        prox = (v['s'], v['e'] + 1) if v else (1, 1)
+        if aired and prox > aired:
+            prox = aired
+        win = tk.Toplevel(self)
+        win.title('Marcar episodio visto')
+        win.transient(self.winfo_toplevel())
+        try:
+            ico = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'icone.ico')
+            if os.path.exists(ico):
+                win.iconbitmap(ico)
+        except tk.TclError:
+            pass
+        ttk.Label(win, text=nome, font=('Segoe UI', 11, 'bold'), padding=(10, 10, 10, 0)).pack(anchor='w')
+        ttk.Label(win, padding=(10, 2), text=f"Ultimo visto: {ext.se_txt(v['s'], v['e']) if v else '-'}    "
+                                            f"Ultimo lancado: {ext.se_txt(*aired) if aired else '(atualize o calendario)'}").pack(anchor='w')
+        linha = ttk.Frame(win, padding=10)
+        linha.pack(fill='x')
+        ttk.Label(linha, text='Episodio (SxxEyy):').pack(side='left')
+        var_ep = tk.StringVar(value=ext.se_txt(*prox))
+        ttk.Entry(linha, textvariable=var_ep, width=10).pack(side='left', padx=6)
+        var_cont = tk.BooleanVar(value=True)
+        ttk.Checkbutton(win, text='Contar nas estatisticas do mes (desmarque se for so para atualizar)', variable=var_cont).pack(anchor='w', padx=10)
+        var_stream = tk.BooleanVar(value=True)
+        ttk.Checkbutton(win, text='Esta serie e vista por streaming (sem arquivos): nao alertar "sem episodio na fila"',
+                        variable=var_stream).pack(anchor='w', padx=10)
+        var_r = tk.StringVar()
+        ttk.Label(win, textvariable=var_r, padding=10, wraplength=420).pack(anchor='w')
+
+        def gravar(t, e):
+            try:
+                pdb.backup_tabela(db, 'ultimos_vistos')
+                pdb.salvar_linha(db, 'ultimos_vistos', nome, f'S{t:02d}E{e:02d}', 1, None)
+                if var_cont.get():
+                    pdb.registrar_assistidas(db, nome, t, e, [('(streaming)', '(streaming)')])
+                fl = self._ler_lista('series_streaming')
+                (fl.add if var_stream.get() else fl.discard)(nome.lower())
+                pdb.gravar_config(db, 'series_streaming', '|'.join(sorted(fl)))
+            except (OSError, ValueError) as ex:
+                var_r.set(f'Nao gravou: {ex}')
+                return
+            self.recarregar()
+            var_r.set(f'{nome}: marcado ate {ext.se_txt(t, e)}.')
+            self.var_msg.set(var_r.get())
+
+        def este():
+            m = re.match(r'^\s*S(\d{1,2})E(\d{1,3})\s*$', var_ep.get(), re.I)
+            if not m:
+                var_r.set('Escreva no formato S01E05.')
+                return
+            gravar(int(m.group(1)), int(m.group(2)))
+
+        def ate_ultimo():
+            if not aired:
+                var_r.set('Sem dado de lancamento: use "Atualizar calendario (TMDB)" antes.')
+                return
+            gravar(*aired)
+
+        botoes = ttk.Frame(win, padding=(10, 0, 10, 10))
+        botoes.pack(fill='x')
+        ttk.Button(botoes, text='Marcar este episodio', command=este).pack(side='left')
+        ttk.Button(botoes, text='Marcar ate o ultimo lancado', command=ate_ultimo).pack(side='left', padx=6)
+        ttk.Button(botoes, text='Fechar', command=win.destroy).pack(side='left')
 
     def todas_em_exibicao(self):
         """Passa a ignorar a situacao 'encerrada' do TMDB em todas as series que hoje aparecem como encerradas."""
@@ -160,7 +239,7 @@ class AbaSeries(_Base):
         except OSError as e:
             self.var_msg.set(f'Erro ao ler a pasta: {e}')
             return
-        self.linhas = ext.montar_painel(series, eps, info, cal, ultimos, ativas=self._ler_ativas())
+        self.linhas = ext.montar_painel(series, eps, info, cal, ultimos, ativas=self._ler_ativas(), streaming=self._ler_lista('series_streaming'))
         self.arv.delete(*self.arv.get_children())
         self.por_iid = {}
         for i, r in enumerate(self.linhas):
