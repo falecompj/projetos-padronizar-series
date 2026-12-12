@@ -106,6 +106,7 @@ class AbaSeries(_Base):
         ttk.Button(barra, text='Adicionar series...', command=self.adicionar_series).pack(side='left', padx=6)
         ttk.Button(barra, text='Mudar grupo...', command=self.mudar_grupo).pack(side='left')
         ttk.Button(barra, text='Marcar visto (streaming)...', command=self.marcar_streaming).pack(side='left', padx=6)
+        ttk.Button(barra, text='Definir quais sao streaming...', command=lambda: self.app.aba_streaming.definir_streaming()).pack(side='left')
         ttk.Button(barra, text='Todas em exibicao', command=self.todas_em_exibicao).pack(side='left', padx=6)
         self.var_modo = tk.StringVar(value='cartoes')
         ttk.Label(barra, text='Ver como:').pack(side='left', padx=(12, 2))
