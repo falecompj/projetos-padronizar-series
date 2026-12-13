@@ -18,6 +18,7 @@ import padronizar_avisos as av
 import padronizar_db as pdb
 import padronizar_extras as ext
 from padronizar_cores import AZUL, CINZA, LARANJA, NEGRITO
+FUNDO_STREAM = '#fff1b8'       # amarelo claro (seguro para daltonismo) + selo [STREAMING] + borda grossa: nunca so cor
 from padronizar_ui import ajustar_colunas
 
 
@@ -42,6 +43,7 @@ def _tabela(master, colunas, altura=10, multiplo=False):
     arv.tag_configure('novo', foreground=LARANJA, font=NEGRITO)
     arv.tag_configure('vazio', foreground=AZUL)
     arv.tag_configure('inativa', foreground=CINZA)
+    arv.tag_configure('stream', background=FUNDO_STREAM)
     return arv
 
 
@@ -255,6 +257,174 @@ def abrir_elenco(aba, nome):
     JanelaElenco(aba, aba.app, aba.logica, nome, tid, chave, no_controle)
 
 
+def abrir_no_tmdb(aba, nome):
+    """Abre a pagina da serie no site do TMDB (usa o ID ja guardado; so consulta o TMDB se ainda nao houver)."""
+    aba.config(cursor='watch')
+    aba.update_idletasks()
+    try:
+        db = aba.db
+        tid = ext.tmdb_id_da_serie(nome, pdb.ler_estado(db), pdb.ler_calendario(db), ext.tmdb_chave(aba.envs()))
+    except Exception as e:
+        messagebox.showerror('TMDB', f'Nao consegui consultar o TMDB: {e}')
+        return
+    finally:
+        aba.config(cursor='')
+    if not tid:
+        messagebox.showinfo('TMDB', f'Nao achei "{nome}" no TMDB (sem ID guardado' + ('' if ext.tmdb_chave(aba.envs()) else ' e sem TMDB_API_KEY no .env') + ').')
+        return
+    webbrowser.open(f'https://www.themoviedb.org/tv/{tid}?language=pt-BR')
+
+
+def _tmdb_credenciais(aba, conectar=False):
+    """(chave, token_usuario, sessao, conta) da sua conta do TMDB; conectar=True faz o passo de autorizacao se faltar."""
+    envs = aba.envs()
+    chave = ext.tmdb_chave(envs)
+    if not chave:
+        raise ext.ErroExterno('defina TMDB_API_KEY no .env')
+    cfg = pdb.ler_dict(aba.db, 'config')
+    tok = cfg.get('tmdb_user_token') or ''
+    if not tok:
+        if not conectar:
+            return chave, '', '', ''
+        app_tok = ext.tmdb_token_app(envs)
+        if not app_tok:
+            raise ext.ErroExterno('para conectar a conta, ponha o "Token de Leitura da API" (comeca com eyJ) em TMDB_READ_TOKEN no .env')
+        rt, url = ext.tmdb_conta_pedir(app_tok)
+        webbrowser.open(url)
+        messagebox.showinfo('Conectar conta do TMDB', 'O navegador abriu a pagina do TMDB.\n\n1) Entre na sua conta e clique em "Approve" (Aprovar).\n'
+                            '2) Volte aqui e clique em OK.')
+        tok = ext.tmdb_conta_confirmar(app_tok, rt)
+        pdb.gravar_config(aba.db, 'tmdb_user_token', tok)
+        pdb.gravar_config(aba.db, 'tmdb_sessao', '')
+    sess, conta = cfg.get('tmdb_sessao') or '', cfg.get('tmdb_conta') or ''
+    if not sess or not conta:
+        sess, conta = ext.tmdb_conta_sessao(chave, tok)
+        pdb.gravar_config(aba.db, 'tmdb_sessao', sess)
+        pdb.gravar_config(aba.db, 'tmdb_conta', conta)
+    return chave, tok, sess, conta
+
+
+def dialogo_tmdb_conta(aba, r):
+    """Janela 'Minha conta do TMDB' para a serie `r` (linha do painel): favorita, watchlist, nota e listas por grupo."""
+    nome = r['serie']
+    try:
+        db = aba.db
+        tid = ext.tmdb_id_da_serie(nome, pdb.ler_estado(db), pdb.ler_calendario(db), ext.tmdb_chave(aba.envs()))
+    except Exception as e:
+        messagebox.showerror('TMDB', f'Nao consegui consultar o TMDB: {e}')
+        return
+    if not tid:
+        messagebox.showinfo('TMDB', f'Nao achei "{nome}" no TMDB.')
+        return
+    win = tk.Toplevel(aba)
+    win.title('Minha conta do TMDB - ' + nome)
+    win.transient(aba.winfo_toplevel())
+    try:
+        ico = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'icone.ico')
+        if os.path.exists(ico):
+            win.iconbitmap(ico)
+    except tk.TclError:
+        pass
+    ttk.Label(win, text=nome, font=('Segoe UI', 11, 'bold'), padding=(12, 10, 12, 2)).pack(anchor='w')
+    var_conta = tk.StringVar()
+    ttk.Label(win, textvariable=var_conta, padding=(12, 0, 12, 6)).pack(anchor='w')
+    quadro = ttk.Frame(win, padding=(12, 0))
+    quadro.pack(fill='x')
+    v_fav, v_wl, v_nota = tk.BooleanVar(), tk.BooleanVar(), tk.StringVar(value='sem nota')
+    ttk.Checkbutton(quadro, text='Favorita', variable=v_fav).grid(row=0, column=0, sticky='w', pady=2)
+    ttk.Checkbutton(quadro, text='Watchlist (quero assistir)', variable=v_wl).grid(row=1, column=0, sticky='w', pady=2)
+    ttk.Label(quadro, text='Minha nota:').grid(row=2, column=0, sticky='w', pady=2)
+    ttk.Combobox(quadro, textvariable=v_nota, state='readonly', width=10,
+                 values=['sem nota'] + [str(n) for n in range(10, 0, -1)]).grid(row=2, column=1, sticky='w', padx=6)
+    ttk.Separator(quadro).grid(row=3, column=0, columnspan=2, sticky='ew', pady=8)
+    lista_grupo, lista_stream = f"Controle - {r['grupo']}", 'Controle - Streaming'
+    eh_stream = r['serie'].lower() in aba._ler_lista('series_streaming')
+    v_lg, v_ls = tk.BooleanVar(), tk.BooleanVar()
+    ttk.Checkbutton(quadro, text=f'Adicionar a lista "{lista_grupo}"', variable=v_lg).grid(row=4, column=0, columnspan=2, sticky='w', pady=2)
+    ttk.Checkbutton(quadro, text=f'Adicionar a lista "{lista_stream}"', variable=v_ls).grid(row=5, column=0, columnspan=2, sticky='w', pady=2)
+    v_ls.set(eh_stream)
+    ttk.Label(win, text='As listas sao criadas (privadas) na primeira vez. Desmarcar uma lista nao tira a serie dela.',
+              padding=(12, 4), wraplength=380, foreground='#555555').pack(anchor='w')
+    msg = tk.StringVar()
+    ttk.Label(win, textvariable=msg, padding=(12, 2), wraplength=380).pack(anchor='w')
+    bt = ttk.Frame(win, padding=12)
+    bt.pack(fill='x')
+    cred = {}
+
+    def conectar(ja_tenta=False):
+        aba.config(cursor='watch')
+        win.update_idletasks()
+        try:
+            cred['v'] = _tmdb_credenciais(aba, conectar=True)
+            _, _, sess, _ = cred['v']
+            est = ext.tmdb_estado_serie(cred['v'][0], sess, tid)
+            v_fav.set(est['favorito'])
+            v_wl.set(est['watchlist'])
+            v_nota.set(str(int(round(est['nota']))) if est['nota'] else 'sem nota')
+            var_conta.set('Conta conectada.')
+            btn_ap.state(['!disabled'])
+            btn_con.pack_forget()
+        except Exception as e:
+            msg.set(f'Nao deu certo: {e}')
+        finally:
+            aba.config(cursor='')
+
+    def aplicar():
+        if 'v' not in cred:
+            return
+        chave, tok, sess, conta = cred['v']
+        feitos = []
+        try:
+            est = ext.tmdb_estado_serie(chave, sess, tid)
+            if v_fav.get() != est['favorito']:
+                ext.tmdb_marcar(chave, sess, conta, tid, 'favorite', v_fav.get())
+                feitos.append('favorita ' + ('sim' if v_fav.get() else 'nao'))
+            if v_wl.get() != est['watchlist']:
+                ext.tmdb_marcar(chave, sess, conta, tid, 'watchlist', v_wl.get())
+                feitos.append('watchlist ' + ('sim' if v_wl.get() else 'nao'))
+            nota = None if v_nota.get() == 'sem nota' else float(v_nota.get())
+            if nota != est['nota']:
+                ext.tmdb_dar_nota(chave, sess, tid, nota)
+                feitos.append('nota ' + (str(int(nota)) if nota else 'removida'))
+            listas = pdb.ler_dict(aba.db, 'config').get('tmdb_listas') or '{}'
+            try:
+                listas = json.loads(listas)
+            except ValueError:
+                listas = {}
+            for marcado, nome_lista in ((v_lg.get(), lista_grupo), (v_ls.get(), lista_stream)):
+                if not marcado:
+                    continue
+                if nome_lista not in listas:
+                    listas[nome_lista] = ext.tmdb_lista_criar(tok, nome_lista)
+                    pdb.gravar_config(aba.db, 'tmdb_listas', json.dumps(listas))
+                ext.tmdb_lista_add(tok, listas[nome_lista], [tid])
+                feitos.append(f'na lista "{nome_lista}"')
+            msg.set('Feito: ' + ', '.join(feitos) + '.' if feitos else 'Nada mudou.')
+        except Exception as e:
+            msg.set(f'Erro: {e}' + ('  (feito antes do erro: ' + ', '.join(feitos) + ')' if feitos else ''))
+
+    btn_con = ttk.Button(bt, text='Conectar conta do TMDB...', command=conectar)
+    btn_ap = ttk.Button(bt, text='Aplicar', command=aplicar)
+    btn_ap.pack(side='left')
+    btn_ap.state(['disabled'])
+    ttk.Button(bt, text='Fechar', command=win.destroy).pack(side='left', padx=6)
+    ttk.Button(bt, text='Abrir no TMDB', command=lambda: webbrowser.open(f'https://www.themoviedb.org/tv/{tid}?language=pt-BR')).pack(side='left')
+    try:
+        cred['v'] = _tmdb_credenciais(aba)
+    except Exception as e:
+        cred['v'] = ('', '', '', '')
+        msg.set(f'{e}')
+    if cred['v'][1]:
+        var_conta.set('Lendo a sua conta...')
+        win.after(50, conectar)
+    else:
+        cred.pop('v', None)
+        var_conta.set('Conta ainda nao conectada.')
+        btn_con.pack(side='left', padx=6)
+    win.bind('<Escape>', lambda e: win.destroy())
+    _posicionar(win, 430, 400)
+
+
 # ====================================================================== aba Series
 class AbaSeries(_Base):
     """Uma linha por serie: ultimo visto, proximo a assistir, quantos na fila, o que falta, proximo lancamento (TMDB)
@@ -286,6 +456,8 @@ class AbaSeries(_Base):
         ttk.Button(barra2, text='Definir quais sao streaming...', command=lambda: self.app.aba_streaming.definir_streaming()).pack(side='left', padx=6)
         ttk.Button(barra2, text='Todas em exibicao', command=self.todas_em_exibicao).pack(side='left')
         ttk.Button(barra2, text='Elenco...', command=self.ver_elenco).pack(side='left', padx=6)
+        ttk.Button(barra2, text='Abrir no TMDB', command=self.ver_tmdb).pack(side='left', padx=(0, 6))
+        ttk.Button(barra2, text='Minha conta TMDB...', command=self.conta_tmdb).pack(side='left', padx=(0, 6))
         ttk.Button(barra2, text='Remover serie...', command=self.remover_serie).pack(side='left')
         barra3 = ttk.Frame(self, padding=(10, 2, 10, 2))
         barra3.pack(fill='x')
@@ -302,7 +474,7 @@ class AbaSeries(_Base):
         self.abas_cat.pack(fill='x', padx=10, pady=(4, 0))
         for _ in range(len(ext.CATEGORIAS) + 1):
             self.abas_cat.add(ttk.Frame(self.abas_cat, height=1), text='')
-        self.abas_cat.bind('<<NotebookTabChanged>>', lambda e: None if self._montando_cat else self._exibir())
+        self.abas_cat.bind('<<NotebookTabChanged>>', lambda e: None if self._montando_cat else self._exibir(topo=True))
         self._montando_cat = False
         ttk.Label(self, text='Laranja = episodio novo que saiu e nao esta na pasta; azul = nada na fila para assistir; cinza = serie pausada/'
                              'abandonada/finalizada (fica fora dos alertas, do calendario e da busca automatica de legendas).',
@@ -585,6 +757,20 @@ class AbaSeries(_Base):
             return
         abrir_elenco(self, self.por_iid[sel[0]]['serie'])
 
+    def ver_tmdb(self):
+        sel = self.arv.selection()
+        if not sel or sel[0] not in self.por_iid:
+            messagebox.showinfo('TMDB', 'Selecione uma serie (clique no cartao ou na linha).')
+            return
+        abrir_no_tmdb(self, self.por_iid[sel[0]]['serie'])
+
+    def conta_tmdb(self):
+        sel = self.arv.selection()
+        if not sel or sel[0] not in self.por_iid:
+            messagebox.showinfo('TMDB', 'Selecione uma serie (clique no cartao ou na linha).')
+            return
+        dialogo_tmdb_conta(self, self.por_iid[sel[0]])
+
     def remover_serie(self):
         """Tira a serie selecionada do controle (tabela de grupos). Faz copia do banco antes; nao apaga videos nem historico."""
         sel = self.arv.selection()
@@ -682,11 +868,12 @@ class AbaSeries(_Base):
         finally:
             self._montando_cat = False
 
-    def _exibir(self):
+    def _exibir(self, topo=False):
         """Mostra (tabela e cartoes) so as series da aba de categoria escolhida."""
         cat = self._cat_atual()
         stream = self.stream
         self.vis = [r for r in self.linhas if cat is None or r['categoria'] == cat]
+        ativos_stream = set(self._ler_lista('series_streaming'))
         self.arv.delete(*self.arv.get_children())
         self.por_iid = {}
         for i, r in enumerate(self.vis):
@@ -694,12 +881,16 @@ class AbaSeries(_Base):
             self.por_iid[iid] = r
             v, p = r['visto'], r['proximo']
             falta = ', '.join(ext.se_txt(t, e) for t, e in r['faltando'][:4]) + (' ...' if len(r['faltando']) > 4 else '')
-            self.arv.insert('', 'end', iid=iid, tags=(r['tag'],) if r['tag'] else (), values=(
+            self.arv.insert('', 'end', iid=iid, tags=tuple(t for t in (r['tag'], 'stream' if r['serie'].lower() in ativos_stream else '') if t), values=(
                 r['serie'], r['categoria'].split(' /')[0], r['grupo'], r['status'], ext.se_txt(v['s'], v['e']) if v else '-',
                 ext.se_txt(p['temporada'], p['episodio']) if p else '-', r['na_fila'], falta, r['lanca'],
                 ext.provedores_curtos((stream.get(r['serie'].lower()) or {}).get('provedores') or ''), r['alerta']))
         self.ajustar()
         self.desenhar_cartoes()
+        self.update_idletasks()                                 # o tamanho novo da grade precisa existir antes de rolar
+        self.tela_cartoes.configure(scrollregion=self.tela_cartoes.bbox('all'))
+        if topo or self.tela_cartoes.yview()[1] >= 1.0:         # troca de aba (ou nada a rolar): volta ao topo
+            self.tela_cartoes.yview_moveto(0)
 
     # ---- cartoes (uma ficha por serie; a tabela continua disponivel em "Ver como: Tabela")
     LARG_CARTAO = 360
@@ -772,6 +963,7 @@ class AbaSeries(_Base):
             w.destroy()
         self.cartoes, self.colunas_cartoes, self.cabecalhos = {}, 0, {}
         escolhido = self.var_nome.get()
+        ativos_stream = set(self._ler_lista('series_streaming'))
         for cat in (ext.CATEGORIAS if self._cat_atual() is None else ()):       # faixas de titulo so na aba "Todas"
             qtd = sum(1 for r in self.vis if r['categoria'] == cat)
             if qtd:
@@ -783,21 +975,23 @@ class AbaSeries(_Base):
             iid = f's{i}'
             cor = {'novo': LARANJA, 'vazio': AZUL, 'inativa': CINZA}.get(r['tag'], None)
             negrito = r['tag'] == 'novo'
-            quadro = tk.Frame(self.grade, highlightthickness=1, highlightbackground='#c8c8c8', bd=0, background='white', cursor='hand2')
-            corpo = tk.Frame(quadro, background='white')
+            eh_stream = r['serie'].lower() in ativos_stream
+            bg = FUNDO_STREAM if eh_stream else 'white'
+            quadro = tk.Frame(self.grade, highlightthickness=3 if eh_stream else 1, highlightbackground='#8a6d00' if eh_stream else '#c8c8c8', bd=0, background=bg, cursor='hand2')
+            corpo = tk.Frame(quadro, background=bg)
             corpo.pack(fill='both', expand=True, padx=8, pady=6)
             img = self._poster_serie(r['serie'])
             if img is not None:
-                tk.Label(corpo, image=img, background='white').pack(side='left', anchor='n', padx=(0, 8))
-            txt = tk.Frame(corpo, background='white')
+                tk.Label(corpo, image=img, background=bg).pack(side='left', anchor='n', padx=(0, 8))
+            txt = tk.Frame(corpo, background=bg)
             txt.pack(side='left', fill='both', expand=True)
             larg = self.LARG_CARTAO - 40 - (img.width() + 8 if img is not None else 0)
 
             def linha(texto, fonte=('Segoe UI', 9), cor_=None, quadro_=txt, larg_=larg):
                 if texto:
-                    tk.Label(quadro_, text=texto, font=fonte, foreground=cor_ or '#222222', background='white', wraplength=larg_,
+                    tk.Label(quadro_, text=texto, font=fonte, foreground=cor_ or '#222222', background=bg, wraplength=larg_,
                              justify='left', anchor='w').pack(anchor='w', fill='x')
-            linha(r['serie'], ('Segoe UI', 11, 'bold'), cor)
+            linha(('[STREAMING]  ' if eh_stream else '') + r['serie'], ('Segoe UI', 11, 'bold'), cor)
             linha(f"{r['grupo']}  ·  {r['status']}", cor_='#555555')
             v, p = r['visto'], r['proximo']
             linha('Ultimo visto: ' + (ext.se_txt(v['s'], v['e']) if v else '-') + '   ·   Proximo a ver: ' +
@@ -1679,6 +1873,14 @@ class AbaStreaming(_Base):
             self.area.columnconfigure(i, weight=1, uniform='cartao')
         for n, x in enumerate(lista):
             self._cartao(x).grid(row=n // self.colunas, column=n % self.colunas, padx=6, pady=6, sticky='nsew')
+        if not lista:                                           # lista vazia: explica o motivo em vez de deixar a tela em branco
+            if ocultas:
+                txt = f'Nenhuma serie com episodio novo para assistir agora.{chr(10)}{ocultas} serie(s) estao ocultas pelo filtro.{chr(10)}Desmarque "So os disponiveis para assistir" para ve-las.'
+            elif busca:
+                txt = 'Nenhuma serie encontrada para essa busca.'
+            else:
+                txt = 'Nenhuma serie de streaming aqui.'
+            ttk.Label(self.area, text=txt, font=('Segoe UI', 12), justify='center', padding=40).grid(row=0, column=0, columnspan=self.colunas, sticky='ew')
         disp = sum(1 for x in self.linhas if x['disp'])
         self.var_total.set(f'{disp} serie(s) com episodio para assistir agora   |   {len(self.linhas)} serie(s) de streaming')
         self.var_msg.set(f'{len(lista)} serie(s) na tela' + (f' ({ocultas} sem episodio novo, ocultas: desmarque "So os disponiveis")' if ocultas else '')

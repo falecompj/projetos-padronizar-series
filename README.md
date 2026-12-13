@@ -169,12 +169,13 @@ Séries com status diferente de "acompanhando" não entram na busca. O último v
 
 - Pasta: `padronizar-series`
 - Repositorio: falecompj/projetos-padronizar-series
-- Arquivos versionados: 179
-- Por tipo: .bak (153), .py (14), .ps1 (4), .ico (2), .spec (2), .example (1), .gitignore (1), .md (1)
+- Arquivos versionados: 186
+- Por tipo: .bak (160), .py (14), .ps1 (4), .ico (2), .spec (2), .example (1), .gitignore (1), .md (1)
 
 ### Variaveis de ambiente (.env - apenas os nomes)
 
 - `TMDB_API_KEY`
+- `TMDB_READ_TOKEN`
 - `JELLYFIN_URL`
 - `JELLYFIN_API_KEY`
 - `JELLYFIN_USUARIO`
@@ -218,7 +219,7 @@ Séries com status diferente de "acompanhando" não entram na busca. O último v
 
 ### Subpastas
 
-- `backups/` (157 arquivo(s))
+- `backups/` (164 arquivo(s))
 <!-- AUTO:FIM -->
 
 ## Jellyfin na aba "Para assistir"

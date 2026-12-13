@@ -220,6 +220,97 @@ def _tmdb(caminho, chave, **params):
     return _http_json(TMDB + caminho + '?' + urllib.parse.urlencode(params), hdr)
 
 
+# ---- conta do TMDB (escrita): favorito, watchlist, nota e listas. Precisa autorizar a conta uma vez (fluxo v4).
+TMDB4 = 'https://api.themoviedb.org/4'
+
+
+def tmdb_token_app(lista_env):
+    """Token de leitura da API (comeca com eyJ): TMDB_READ_TOKEN no .env, ou o proprio TMDB_API_KEY se ja for esse token."""
+    t = pega_env(lista_env, 'TMDB_READ_TOKEN')
+    if t:
+        return t
+    k = tmdb_chave(lista_env)
+    return k if k.startswith('eyJ') else ''
+
+
+def _tmdb_envio(url, chave=None, bearer=None, corpo=None, metodo='POST', **params):
+    hdr = {'Content-Type': 'application/json;charset=utf-8'}
+    if bearer:
+        hdr['Authorization'] = 'Bearer ' + bearer
+    elif chave and chave.startswith('eyJ'):
+        hdr['Authorization'] = 'Bearer ' + chave
+    elif chave:
+        params['api_key'] = chave
+    if params:
+        url += ('&' if '?' in url else '?') + urllib.parse.urlencode(params)
+    return _http_json(url, hdr, metodo, json.dumps(corpo).encode('utf-8') if corpo is not None else None)
+
+
+def tmdb_conta_pedir(token_app):
+    """1o passo: (request_token, endereco que o usuario abre no navegador para autorizar)."""
+    r = _tmdb_envio(TMDB4 + '/auth/request_token', bearer=token_app, corpo={}) or {}
+    rt = r.get('request_token')
+    if not rt:
+        raise ErroExterno('o TMDB nao devolveu o pedido de autorizacao')
+    return rt, 'https://www.themoviedb.org/auth/access?request_token=' + rt
+
+
+def tmdb_conta_confirmar(token_app, request_token):
+    """2o passo (depois de autorizar no site): token do usuario (v4)."""
+    r = _tmdb_envio(TMDB4 + '/auth/access_token', bearer=token_app, corpo={'request_token': request_token}) or {}
+    if not r.get('access_token'):
+        raise ErroExterno('autorizacao nao concluida (clique em "Aprovar" no site do TMDB e tente de novo)')
+    return r['access_token']
+
+
+def tmdb_conta_sessao(chave, token_usuario):
+    """(session_id, id da conta) para os metodos v3 (favorito, watchlist, nota)."""
+    r = _tmdb_envio(TMDB + '/authentication/session/convert/4', chave=chave, corpo={'access_token': token_usuario}) or {}
+    sess = r.get('session_id')
+    if not sess:
+        raise ErroExterno('nao consegui abrir a sessao da conta')
+    conta = _tmdb('/account', chave, session_id=sess) or {}
+    return sess, conta.get('id')
+
+
+def tmdb_estado_serie(chave, sess, tid):
+    """{'favorito': bool, 'watchlist': bool, 'nota': float|None} da sua conta para a serie."""
+    r = _tmdb(f'/tv/{tid}/account_states', chave, session_id=sess) or {}
+    nota = r.get('rated')
+    return {'favorito': bool(r.get('favorite')), 'watchlist': bool(r.get('watchlist')),
+            'nota': nota.get('value') if isinstance(nota, dict) else None}
+
+
+def tmdb_marcar(chave, sess, conta, tid, quem, ligar):
+    """quem = 'favorite' ou 'watchlist'."""
+    _tmdb_envio(f'{TMDB}/account/{conta}/{quem}', chave=chave, session_id=sess,
+                corpo={'media_type': 'tv', 'media_id': int(tid), quem: bool(ligar)})
+
+
+def tmdb_dar_nota(chave, sess, tid, valor):
+    """valor 0.5-10; None apaga a sua nota."""
+    if valor is None:
+        _tmdb_envio(f'{TMDB}/tv/{tid}/rating', chave=chave, session_id=sess, metodo='DELETE')
+    else:
+        v = float(valor)
+        if not 0.5 <= v <= 10:
+            raise ValueError('A nota vai de 0,5 a 10.')
+        _tmdb_envio(f'{TMDB}/tv/{tid}/rating', chave=chave, session_id=sess, corpo={'value': v})
+
+
+def tmdb_lista_criar(token_usuario, nome):
+    r = _tmdb_envio(TMDB4 + '/list', bearer=token_usuario, corpo={
+        'name': nome, 'description': 'Criada pelo Controle de series', 'iso_639_1': 'pt', 'iso_3166_1': 'BR', 'public': False}) or {}
+    if not r.get('id'):
+        raise ErroExterno('nao consegui criar a lista no TMDB')
+    return r['id']
+
+
+def tmdb_lista_add(token_usuario, lista_id, tids):
+    _tmdb_envio(f'{TMDB4}/list/{lista_id}/items', bearer=token_usuario,
+                corpo={'items': [{'media_type': 'tv', 'media_id': int(t)} for t in tids]})
+
+
 def testar_tmdb(chave):
     _tmdb('/configuration', chave)
     return 'TMDB: chave valida.'
