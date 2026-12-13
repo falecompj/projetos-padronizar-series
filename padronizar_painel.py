@@ -297,6 +297,13 @@ class AbaSeries(_Base):
         ttk.Checkbutton(barra3, text='Ajustar colunas a janela', variable=self.var_ajusta, command=self.ajustar).pack(side='left', padx=(10, 0))
         self.var_alertas = tk.StringVar()
         ttk.Label(barra3, textvariable=self.var_alertas, font=('Segoe UI', 10, 'bold')).pack(side='left', padx=14)
+        self._montando_cat, self._cat_inicial, self.vis = True, False, []
+        self.abas_cat = ttk.Notebook(self)                      # uma aba por categoria: Para assistir, Em dia, Encerradas, Pausadas, Todas
+        self.abas_cat.pack(fill='x', padx=10, pady=(4, 0))
+        for _ in range(len(ext.CATEGORIAS) + 1):
+            self.abas_cat.add(ttk.Frame(self.abas_cat, height=1), text='')
+        self.abas_cat.bind('<<NotebookTabChanged>>', lambda e: None if self._montando_cat else self._exibir())
+        self._montando_cat = False
         ttk.Label(self, text='Laranja = episodio novo que saiu e nao esta na pasta; azul = nada na fila para assistir; cinza = serie pausada/'
                              'abandonada/finalizada (fica fora dos alertas, do calendario e da busca automatica de legendas).',
                   padding=(10, 0), wraplength=950).pack(fill='x')
@@ -639,20 +646,9 @@ class AbaSeries(_Base):
             self.var_msg.set(f'Erro ao ler a pasta: {e}')
             return
         self.linhas = ext.montar_painel(series, eps, info, cal, ultimos, ativas=self._ler_ativas(), streaming=self._ler_lista('series_streaming'))
-        self.arv.delete(*self.arv.get_children())
-        self.por_iid = {}
-        for i, r in enumerate(self.linhas):
-            iid = f's{i}'
-            self.por_iid[iid] = r
-            v, p = r['visto'], r['proximo']
-            falta = ', '.join(ext.se_txt(t, e) for t, e in r['faltando'][:4]) + (' ...' if len(r['faltando']) > 4 else '')
-            self.arv.insert('', 'end', iid=iid, tags=(r['tag'],) if r['tag'] else (), values=(
-                r['serie'], r['categoria'].split(' /')[0], r['grupo'], r['status'], ext.se_txt(v['s'], v['e']) if v else '-',
-                ext.se_txt(p['temporada'], p['episodio']) if p else '-', r['na_fila'], falta, r['lanca'],
-                ext.provedores_curtos((stream.get(r['serie'].lower()) or {}).get('provedores') or ''), r['alerta']))
-        self.ajustar()
         self.stream = stream
-        self.desenhar_cartoes()
+        self._montar_abas_cat()
+        self._exibir()
         novos = sum(1 for r in self.linhas if r['tag'] == 'novo')
         vazios = sum(1 for r in self.linhas if r['tag'] == 'vazio')
         cats = {c: sum(1 for r in self.linhas if r['categoria'] == c) for c in ext.CATEGORIAS}
@@ -664,6 +660,46 @@ class AbaSeries(_Base):
             self._auto_feito = True
             if ext.tmdb_chave(self.envs()) and ext.calendario_velho(cal, self._horas_calendario()):
                 self.atualizar_calendario(auto=True)
+
+    def _cat_atual(self):
+        try:
+            i = self.abas_cat.index(self.abas_cat.select())
+        except tk.TclError:
+            return None
+        return ext.CATEGORIAS[i] if i < len(ext.CATEGORIAS) else None            # a ultima aba e "Todas"
+
+    def _montar_abas_cat(self):
+        nomes = ['Para assistir', 'Em dia', 'Encerradas', 'Pausadas']
+        self._montando_cat = True
+        try:
+            for i, c in enumerate(ext.CATEGORIAS):
+                self.abas_cat.tab(i, text=f"{nomes[i]} ({sum(1 for r in self.linhas if r['categoria'] == c)})")
+            self.abas_cat.tab(len(ext.CATEGORIAS), text=f'Todas ({len(self.linhas)})')
+            if not self._cat_inicial:                           # na 1a vez abre na primeira aba que tiver series
+                self._cat_inicial = True
+                alvo = next((i for i, c in enumerate(ext.CATEGORIAS) if any(r['categoria'] == c for r in self.linhas)), len(ext.CATEGORIAS))
+                self.abas_cat.select(alvo)
+        finally:
+            self._montando_cat = False
+
+    def _exibir(self):
+        """Mostra (tabela e cartoes) so as series da aba de categoria escolhida."""
+        cat = self._cat_atual()
+        stream = self.stream
+        self.vis = [r for r in self.linhas if cat is None or r['categoria'] == cat]
+        self.arv.delete(*self.arv.get_children())
+        self.por_iid = {}
+        for i, r in enumerate(self.vis):
+            iid = f's{i}'
+            self.por_iid[iid] = r
+            v, p = r['visto'], r['proximo']
+            falta = ', '.join(ext.se_txt(t, e) for t, e in r['faltando'][:4]) + (' ...' if len(r['faltando']) > 4 else '')
+            self.arv.insert('', 'end', iid=iid, tags=(r['tag'],) if r['tag'] else (), values=(
+                r['serie'], r['categoria'].split(' /')[0], r['grupo'], r['status'], ext.se_txt(v['s'], v['e']) if v else '-',
+                ext.se_txt(p['temporada'], p['episodio']) if p else '-', r['na_fila'], falta, r['lanca'],
+                ext.provedores_curtos((stream.get(r['serie'].lower()) or {}).get('provedores') or ''), r['alerta']))
+        self.ajustar()
+        self.desenhar_cartoes()
 
     # ---- cartoes (uma ficha por serie; a tabela continua disponivel em "Ver como: Tabela")
     LARG_CARTAO = 360
@@ -714,8 +750,8 @@ class AbaSeries(_Base):
             self.grade.columnconfigure(c, weight=1, uniform='cartao')
         linha_, col, atual = 0, 0, None
         for iid in self.cartoes:                      # uma faixa de titulo por categoria (Para assistir, Em dia, ...)
-            cat = self.por_iid[iid]['categoria']
-            if cat != atual:
+            cat = self.por_iid[iid]['categoria'] if self.cabecalhos else None
+            if cat != atual and self.cabecalhos:
                 if col:
                     linha_, col = linha_ + 1, 0
                 self.cabecalhos[cat].grid(row=linha_, column=0, columnspan=n, sticky='ew', padx=5, pady=(12, 2))
@@ -736,14 +772,14 @@ class AbaSeries(_Base):
             w.destroy()
         self.cartoes, self.colunas_cartoes, self.cabecalhos = {}, 0, {}
         escolhido = self.var_nome.get()
-        for cat in ext.CATEGORIAS:
-            qtd = sum(1 for r in self.linhas if r['categoria'] == cat)
+        for cat in (ext.CATEGORIAS if self._cat_atual() is None else ()):       # faixas de titulo so na aba "Todas"
+            qtd = sum(1 for r in self.vis if r['categoria'] == cat)
             if qtd:
                 f = ttk.Frame(self.grade)
                 ttk.Label(f, text=f'{cat}  ({qtd})', font=('Segoe UI', 12, 'bold')).pack(side='left')
                 ttk.Separator(f, orient='horizontal').pack(side='left', fill='x', expand=True, padx=(10, 0))
                 self.cabecalhos[cat] = f
-        for i, r in enumerate(self.linhas):
+        for i, r in enumerate(self.vis):
             iid = f's{i}'
             cor = {'novo': LARANJA, 'vazio': AZUL, 'inativa': CINZA}.get(r['tag'], None)
             negrito = r['tag'] == 'novo'
@@ -788,7 +824,17 @@ class AbaSeries(_Base):
         """Seleciona a serie `chave` (busca global): no modo cartoes rola ate o cartao; na tabela, mostra a linha."""
         iid = next((i for i, x in self.por_iid.items() if x['chave'] == chave), None)
         if not iid:
-            self.var_msg.set('Serie nao aparece nesta aba (status pausada/finalizada ou fora do filtro).')
+            r = next((x for x in self.linhas if x['chave'] == chave), None)
+            if r is not None:                                   # esta em outra aba de categoria: troca para ela
+                self._montando_cat = True
+                try:
+                    self.abas_cat.select(ext.CATEGORIAS.index(r['categoria']))
+                finally:
+                    self._montando_cat = False
+                self._exibir()
+                iid = next((i for i, x in self.por_iid.items() if x['chave'] == chave), None)
+        if not iid:
+            self.var_msg.set('Serie nao aparece nesta aba.')
             return False
         self.clicar_cartao(iid)
         try:
