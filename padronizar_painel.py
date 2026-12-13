@@ -289,7 +289,13 @@ def _tmdb_credenciais(aba, conectar=False):
         app_tok = ext.tmdb_token_app(envs)
         if not app_tok:
             raise ext.ErroExterno('para conectar a conta, ponha o "Token de Leitura da API" (comeca com eyJ) em TMDB_READ_TOKEN no .env')
-        rt, url = ext.tmdb_conta_pedir(app_tok)
+        try:
+            rt, url = ext.tmdb_conta_pedir(app_tok)
+        except ext.ErroExterno as e:
+            if '401' in str(e):
+                raise ext.ErroExterno('o TMDB recusou o token (401). Confira TMDB_READ_TOKEN no .env: tem de ser o "Token de Acesso de Leitura da API" '
+                                      '(o texto longo que comeca com eyJ), copiado inteiro, sem aspas nem espacos. Depois feche e abra o programa.')
+            raise
         webbrowser.open(url)
         messagebox.showinfo('Conectar conta do TMDB', 'O navegador abriu a pagina do TMDB.\n\n1) Entre na sua conta e clique em "Approve" (Aprovar).\n'
                             '2) Volte aqui e clique em OK.')
