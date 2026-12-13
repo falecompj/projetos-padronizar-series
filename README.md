@@ -169,8 +169,8 @@ Séries com status diferente de "acompanhando" não entram na busca. O último v
 
 - Pasta: `padronizar-series`
 - Repositorio: falecompj/projetos-padronizar-series
-- Arquivos versionados: 187
-- Por tipo: .bak (161), .py (14), .ps1 (4), .ico (2), .spec (2), .example (1), .gitignore (1), .md (1)
+- Arquivos versionados: 194
+- Por tipo: .bak (167), .py (15), .ps1 (4), .ico (2), .spec (2), .example (1), .gitignore (1), .md (1)
 
 ### Variaveis de ambiente (.env - apenas os nomes)
 
@@ -183,6 +183,7 @@ Séries com status diferente de "acompanhando" não entram na busca. O último v
 - `TMDB_PAIS`
 - `TELEGRAM_BOT_TOKEN`
 - `TELEGRAM_CHAT_ID`
+- `TELEGRAM_COMANDOS`
 - `EMAIL_SMTP_HOST`
 - `EMAIL_SMTP_PORT`
 - `EMAIL_SEGURANCA`
@@ -206,6 +207,7 @@ Séries com status diferente de "acompanhando" não entram na busca. O último v
 - `legendas_serie.py`
 - `mover_para_projetos.ps1`
 - `padronizar_avisos.py`
+- `padronizar_bot.py`
 - `padronizar_cores.py`
 - `padronizar_db.py`
 - `padronizar_extras.py`
@@ -219,7 +221,7 @@ Séries com status diferente de "acompanhando" não entram na busca. O último v
 
 ### Subpastas
 
-- `backups/` (165 arquivo(s))
+- `backups/` (171 arquivo(s))
 <!-- AUTO:FIM -->
 
 ## Jellyfin na aba "Para assistir"
@@ -273,6 +275,13 @@ Opcoes na aba **Avisos**; chaves e caminhos ficam no `.env` (modelo em `.env.exa
 - **Telegram**: avisa episodio pronto para assistir, episodio que saiu, estreia hoje/amanha e legenda baixada. Cada item e avisado uma unica vez
   (tabela `avisos`). Ao ligar pela 1a vez, o que ja existe vira "conhecido" (sem inundar o celular). Crie o bot no @BotFather, mande /start
   e use **Descobrir meu chat id**. **Testar Telegram** confirma.
+- **Bot como controle de series** (comandos no Telegram, sem videos): so o chat de `TELEGRAM_CHAT_ID` e atendido. Quem atende e a janela
+  (enquanto aberta, a cada ~6 s) ou o agente em modo `--agente --loop 15` (com a janela fechada); so um programa le o bot por vez. Com o agente
+  rodando so a cada 15 min (tarefa agendada simples), o bot responde nesse ritmo. Desligar: `TELEGRAM_COMANDOS=nao` no `.env`.
+  `/assistir`, `/serie nome`, `/visto nome` (proximo episodio) ou `/visto nome S02E05`, `/ate nome S02E05` (se for anterior, volta a marcacao),
+  `/temporada nome 2`, `/desfazer` (desfaz a ultima marcacao), `/semana`, `/stats`, `/add nome` ou `/add <id ou link do TMDB> [esposa] [streaming] [visto]`,
+  `/ajuda`. Marcar = ter visto tudo ate o episodio (mesma regra de "Marcar visto (streaming)"), entra nas estatisticas como `(streaming)`.
+  Comandos que gravam e chegam com mais de 6 h (programa desligado) sao ignorados.
 - **Resumo semanal** (Telegram e/ou e-mail): dia e hora a escolher; ao ligar nao envia na hora.
 - **Backup automatico** do banco, 1 por dia, em `BACKUP_PASTA` (ex.: Meu Drive), mantendo as N mais novas.
 - **Painel e calendario**: `painel.html` (abre bem no celular) e `estreias.ics` (Google Agenda > Importar). Tambem em Series > *Exportar calendario (.ics)*.

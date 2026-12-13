@@ -41,6 +41,10 @@ try:
 except ImportError:
     avisos = controle_agente = None
 try:
+    import padronizar_bot                      # comandos do Telegram (bot como controle de series)
+except ImportError:
+    padronizar_bot = None
+try:
     import padronizar_telas
 except ImportError:      # sem tkinter (testes da logica) ou modulo ausente
     padronizar_telas = None
@@ -746,6 +750,24 @@ class App(tk.Tk if tk else object):
         self.after(3000, self._inicio_painel)
         self._rodada_ocupada = False
         self.after(5000, self._batimento)
+        self.after(7000, self._bot_iniciar)
+
+    def _bot_iniciar(self):
+        """Atende os comandos do bot do Telegram (/assistir, /visto...) enquanto a janela esta aberta (a cada ~6 s, em segundo plano)."""
+        if not padronizar_bot:
+            return
+        pasta, mod = self.pasta, sys.modules[__name__]
+
+        def laco():
+            while True:
+                try:
+                    _n, mudou = padronizar_bot.atender(mod, pasta, env_dicts(pasta), log=lambda t: self.fila_app.put(('msg', t)))
+                    if mudou:
+                        self.fila_app.put(('bot_mudou',))
+                except Exception:
+                    registrar_erro(pasta, 'bot', traceback.format_exc())
+                time.sleep(6)
+        threading.Thread(target=laco, daemon=True).start()
 
     def _batimento(self):
         """A cada minuto avisa o agente de que a janela esta aberta (ele nao faz nada nessa hora) e, a cada 10 min, a propria
@@ -908,6 +930,12 @@ class App(tk.Tk if tk else object):
                 m = self.fila_app.get_nowait()
                 if m[0] == 'msg':
                     self.var_msg.set(m[1])
+                elif m[0] == 'bot_mudou':                  # o bot marcou/adicionou algo: atualiza as abas
+                    for aba in (getattr(self, 'aba_series', None), getattr(self, 'aba_streaming', None)):
+                        try:
+                            aba.recarregar()
+                        except Exception:
+                            pass
                 elif m[0] == 'leg_auto':
                     self._leg_auto_ocupado = False
                     _, baixadas, erro, resumo = m

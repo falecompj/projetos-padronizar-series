@@ -19,6 +19,10 @@ from datetime import datetime
 import padronizar_avisos as av
 import padronizar_db as pdb
 import padronizar_extras as ext
+try:
+    import padronizar_bot                  # comandos do Telegram (o agente atende o bot quando a janela esta fechada)
+except ImportError:
+    padronizar_bot = None
 
 PASSOS = ('jellyfin', 'calendario', 'streaming', 'legendas', 'avisos')
 
@@ -214,8 +218,20 @@ def principal(L, argv):
                 os.remove(trava)
             except OSError:
                 pass
+    def atender_bot():
+        """Responde os comandos do bot (so quando a janela esta fechada: so um programa pode ler o bot por vez)."""
+        if not padronizar_bot or janela_ativa(pasta_cfg):
+            return
+        try:
+            padronizar_bot.atender(L, pasta, L.env_dicts(pasta), log=lambda t: escrever_log(pasta_cfg, t))
+        except Exception:
+            escrever_log(pasta_cfg, 'bot: erro inesperado: ' + traceback.format_exc().splitlines()[-1])
+    atender_bot()
     rodada()
     while loop:
-        time.sleep(loop * 60)
+        fim = time.time() + loop * 60
+        while time.time() < fim:                            # entre uma rodada e outra, atende o bot a cada ~6 s
+            atender_bot()
+            time.sleep(max(0, min(6, fim - time.time())))
         rodada()
     return 0
