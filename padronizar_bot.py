@@ -8,6 +8,7 @@ Comandos (ver AJUDA): /assistir /serie /visto /ate /temporada /desfazer /semana 
 Marcar um episodio = ter visto tudo ate ele (mesma regra da tela "Marcar visto (streaming)"); as marcacoes entram nas estatisticas
 com o arquivo '(streaming)'. Nao mexe em videos.
 """
+import hashlib
 import json
 import os
 import re
@@ -21,7 +22,7 @@ import padronizar_extras as ext
 
 AJUDA = (
     'Controle de series - comandos:\n'
-    '/assistir - o que ha para assistir agora\n'
+    '/menu - menu com botoes (tambem: mande so o nome da serie para procurar)\n/assistir - o que ha para assistir agora\n'
     '/serie nome - ficha da serie (ultimo visto, proximo, lancamento, onde assistir)\n'
     '/visto nome - marca o proximo episodio como visto\n'
     '/visto nome S02E05 - marca ate esse episodio (igual a /ate)\n'
@@ -34,7 +35,7 @@ AJUDA = (
     '   esposa = grupo "Eu e Esposa"; streaming = serie de streaming; visto = ja assisti tudo ate o ultimo lancado\n'
     '/ajuda - esta lista')
 
-MENU = [('assistir', 'O que ha para assistir agora'), ('serie', 'Ficha de uma serie'), ('visto', 'Marcar proximo episodio visto'),
+MENU = [('menu', 'Menu com botoes'), ('buscar', 'Procurar uma serie'), ('assistir', 'O que ha para assistir agora'), ('serie', 'Ficha de uma serie'), ('visto', 'Marcar proximo episodio visto'),
         ('ate', 'Marcar ate um episodio'), ('temporada', 'Marcar temporada inteira'), ('desfazer', 'Desfazer ultima marcacao'),
         ('semana', 'Lancamentos da semana'), ('stats', 'Estatisticas do mes'), ('add', 'Adicionar serie'), ('ajuda', 'Lista de comandos')]
 
@@ -72,6 +73,7 @@ class Ctx:
                                       ativas=_lista(self.cfg, 'series_ativas'), streaming=self.streams)
         self.por_chave = {r['chave']: r for r in self.rows}
         self.chave_tmdb = ext.tmdb_chave(envs)
+        self.markup = None                    # botoes da resposta (None = so o botao Menu)
 
     def contagem(self, k):
         try:
@@ -90,6 +92,28 @@ class Ctx:
 
     def onde(self, k, n=4):
         return ext.provedores_curtos((self.stream.get(k) or {}).get('provedores') or '', n)
+
+
+def _id(k):
+    """Identificador curto da serie para o callback_data dos botoes (limite de 64 bytes)."""
+    return hashlib.md5(k.encode('utf-8')).hexdigest()[:8]
+
+
+def _mk(*linhas):
+    """Teclado de botoes sob a mensagem. Cada linha = lista de (texto, 'callback_data' ou {'url': ...})."""
+    return {'inline_keyboard': [[({'text': t, 'url': d['url']} if isinstance(d, dict) else {'text': t, 'callback_data': d}) for t, d in ln]
+                                for ln in linhas if ln]}
+
+
+MENU_RODAPE = [('Menu', 'm:m')]
+MENU_INLINE = _mk([('Assistir agora', 'm:a'), ('Lancamentos da semana', 'm:s')],
+                  [('Estatisticas', 'm:t'), ('Desfazer ultima marcacao', 'm:d')],
+                  [('Buscar serie', 'm:b'), ('Adicionar serie', 'm:n')])
+TECLADO_FIXO = {'keyboard': [[{'text': 'Assistir'}, {'text': 'Semana'}], [{'text': 'Estatisticas'}, {'text': 'Buscar serie'}],
+                             [{'text': 'Adicionar serie'}, {'text': 'Desfazer'}], [{'text': 'Menu'}]],
+                'resize_keyboard': True, 'is_persistent': True}
+ROTULOS = {'assistir': '/assistir', 'semana': '/semana', 'estatisticas': '/stats', 'desfazer': '/desfazer', 'menu': '/menu',
+           'buscar serie': '/buscar', 'adicionar serie': '/adicionar'}
 
 
 def achar(nome, series):
@@ -112,7 +136,8 @@ def _escolher(ctx, nome):
     if not ks:
         return None, f'Nao achei "{nome.strip()}" no controle.'
     if len(ks) > 1:
-        return None, 'Mais de uma serie combina, escreva um pouco mais:\n' + '\n'.join('- ' + ctx.series[k][0] for k in ks[:10])
+        ctx.markup = _mk(*[[(ctx.series[k][0], 'f:' + _id(k))] for k in ks[:12]], MENU_RODAPE)
+        return None, 'Mais de uma serie combina, toque na que quer:'
     return ctx.por_chave.get(ks[0]), None
 
 
@@ -213,6 +238,7 @@ def cmd_marcar(ctx, args, modo):
     if novo == antigo:
         return f"{r['serie']}: ja estava em {_se(novo)}.", False
     antigo, qtd, tirados = gravar_posicao(ctx, r, novo, temporadas)
+    ctx.markup = _mk([('Desfazer', 'm:d'), ('Ficha', 'f:' + _id(r['chave']))], [('Voltar a lista', 'm:a')] + MENU_RODAPE)
     de = _se(antigo) if antigo != (0, 0) else 'nada visto'
     if novo < antigo:
         return f"{r['serie']}: voltei de {de} para {_se(novo)} ({tirados} marcacao(oes) saiu(ram) das estatisticas). /desfazer desfaz.", True
@@ -266,7 +292,7 @@ def cmd_desfazer(ctx):
 
 # ---------------------------------------------------------------- consultas
 def cmd_assistir(ctx):
-    stream, arquivo, novos = [], [], []
+    stream, arquivo, novos, botoes = [], [], [], []
     for r in ctx.rows:
         if r['status'] != 'acompanhando' or r['categoria'] != ext.CAT_ASSISTIR:
             continue
@@ -275,10 +301,13 @@ def cmd_assistir(ctx):
         if r['chave'] in ctx.streams:
             if disp and prox:
                 stream.append(f"- {r['serie']} {_se(prox)}" + (f' ({onde})' if onde else ''))
+                botoes.append((f"{r['serie']} {_se(prox)}", r['chave']))
         elif prox:
             arquivo.append(f"- {r['serie']} {_se(prox)}" + (f" ({r['na_fila']} na fila)" if r['na_fila'] > 1 else ''))
+            botoes.append((f"{r['serie']} {_se(prox)}", r['chave']))
         elif r['tag'] == 'novo':
             novos.append(f"- {r['serie']}: {r['alerta'].replace('EP NOVO: ', '')}")
+            botoes.append((r['serie'], r['chave']))
     partes = []
     if stream:
         partes.append(f'STREAMING ({len(stream)}):\n' + '\n'.join(stream))
@@ -286,6 +315,9 @@ def cmd_assistir(ctx):
         partes.append(f'PRONTAS NA PASTA ({len(arquivo)}):\n' + '\n'.join(arquivo))
     if novos:
         partes.append(f'SAIU E NAO ESTA NA PASTA ({len(novos)}):\n' + '\n'.join(novos))
+    if botoes:
+        partes.append('Toque numa serie para marcar ou ver a ficha.')
+    ctx.markup = _mk(*[[(t, 'f:' + _id(k))] for t, k in botoes[:40]], MENU_RODAPE)
     return ('\n\n'.join(partes) if partes else 'Nada para assistir agora.'), False
 
 
@@ -309,7 +341,28 @@ def cmd_serie(ctx, args):
     onde = ctx.onde(k)
     if onde:
         linhas.append('Onde assistir: ' + onde)
+    ctx.markup = _botoes_ficha(ctx, r, prox, disp)
     return '\n'.join(linhas), False
+
+
+def _botoes_ficha(ctx, r, prox, disp):
+    k = r['chave']
+    linhas = []
+    if prox and disp:
+        linhas.append([(f'Marcar {_se(prox)} como visto', 'v:' + _id(k))])
+    tid = ((pdb.ler_estado(ctx.db).get(k) or {}).get('tmdb')) or (ctx.cal.get(k) or {}).get('tmdb')
+    if tid:
+        linhas.append([('Abrir no TMDB', {'url': f'https://www.themoviedb.org/tv/{tid}?language=pt-BR'})])
+    linhas.append([('Voltar a lista', 'm:a')] + MENU_RODAPE)
+    return _mk(*linhas)
+
+
+def cmd_busca(ctx, nome):
+    """Texto livre = procurar a serie no controle (1 achado: ficha; varios: botoes)."""
+    if not achar(nome, ctx.series):
+        ctx.markup = _mk([('Procurar no TMDB e adicionar', 'p:' + nome[:40])], MENU_RODAPE)
+        return f'Nao achei "{nome.strip()}" no controle.', False
+    return cmd_serie(ctx, nome)
 
 
 def cmd_semana(ctx, dias=7):
@@ -366,9 +419,9 @@ def cmd_add(ctx, args):
             tid = (exatos or res)[0]['id']
         else:
             opc = ' '.join(w for w, on in (('esposa', esposa), ('streaming', stream), ('visto', visto)) if on)
-            return ('Achei mais de uma, escolha pelo ID:\n' + '\n'.join(
-                f"/add {x['id']}  -  {x.get('name') or x.get('original_name')} ({(x.get('first_air_date') or '')[:4] or 's/ano'})"
-                for x in res) + (f'\n(acrescente: {opc})' if opc else '')), False
+            ctx.markup = _mk(*[[(f"{x.get('name') or x.get('original_name')} ({(x.get('first_air_date') or '')[:4] or 's/ano'})",
+                                 f"a:{x['id']}")] for x in res], MENU_RODAPE)
+            return 'Achei mais de uma, toque na certa:', False
     for k, est in pdb.ler_estado(ctx.db).items():
         if str((est or {}).get('tmdb') or '') == str(tid) and k in ctx.series:
             return f'Essa serie ja esta no controle como "{ctx.series[k][0]}".', False
@@ -419,57 +472,161 @@ def cmd_add(ctx, args):
 
 
 # ---------------------------------------------------------------- despacho
-def processar(L, pasta, envs, texto, antigo=False):
-    """Trata UMA mensagem. Devolve (resposta, mudou_algo). antigo=True: mensagem velha, nao grava nada."""
-    m = re.match(r'^/(\w+)(?:@\w+)?\s*(.*)$', (texto or '').strip(), re.S)
+def _fim(ctx, resp, mudou):
+    return [(resp, ctx.markup or _mk(MENU_RODAPE))], mudou
+
+
+def _resultados_tmdb(ctx, nome):
+    """Botoes com os resultados do TMDB para o nome (usado em 'Procurar no TMDB e adicionar')."""
+    if not ctx.chave_tmdb:
+        return 'Defina TMDB_API_KEY no .env para adicionar series.', False
+    res = ((ext._tmdb('/search/tv', ctx.chave_tmdb, query=nome, language='pt-BR') or {}).get('results') or [])[:6]
+    if not res:
+        return f'Nao achei "{nome}" no TMDB.', False
+    ctx.markup = _mk(*[[(f"{x.get('name') or x.get('original_name')} ({(x.get('first_air_date') or '')[:4] or 's/ano'})",
+                         f"a:{x['id']}")] for x in res], MENU_RODAPE)
+    return 'Toque na serie certa:', False
+
+
+def _escolha_grupo(ctx, tid):
+    try:
+        f = ext.tmdb_ficha_serie(tid, ctx.chave_tmdb)
+        titulo = f"{f['nome']}" + (f" ({f['ano']})" if f['ano'] else '')
+    except Exception:
+        titulo = f'TMDB {tid}'
+    ctx.markup = _mk([('Eu', f'A:{tid}:00'), ('Eu e Esposa', f'A:{tid}:10')],
+                     [('Eu - streaming', f'A:{tid}:01'), ('Eu e Esposa - streaming', f'A:{tid}:11')], MENU_RODAPE)
+    return f'{titulo}\nEm qual grupo adicionar?', False
+
+
+def processar_ex(L, pasta, envs, texto, antigo=False):
+    """Trata UMA mensagem. Devolve ([(texto, botoes)], mudou_algo). antigo=True: mensagem velha, nao grava nada."""
+    t = (texto or '').strip()
+    t = ROTULOS.get(t.lower(), t)                                # botoes do teclado fixo
+    if not t:
+        return [('Nao entendi. Toque em Menu.', MENU_INLINE)], False
+    if not t.startswith('/'):                                    # texto livre = procurar a serie
+        ctx = Ctx(L, pasta, envs)
+        return _fim(ctx, *cmd_busca(ctx, t))
+    m = re.match(r'^/(\w+)(?:@\w+)?\s*(.*)$', t, re.S)
     if not m:
-        return 'Nao entendi. Mande /ajuda para ver os comandos.', False
+        return [('Nao entendi. Toque em Menu.', MENU_INLINE)], False
     cmd, args = m.group(1).lower(), m.group(2).strip()
-    cmd = {'start': 'ajuda', 'help': 'ajuda', 'proximos': 'assistir', 's': 'serie', 'v': 'visto', 'estatisticas': 'stats',
-           'adicionar': 'add', 'lancamentos': 'semana', 'undo': 'desfazer'}.get(cmd, cmd)
+    cmd = {'help': 'ajuda', 'proximos': 'assistir', 's': 'serie', 'v': 'visto', 'estatisticas': 'stats',
+           'lancamentos': 'semana', 'undo': 'desfazer', 'adicionar': 'add'}.get(cmd, cmd)
+    if cmd == 'start':
+        return [('Atalhos ativados no teclado.', TECLADO_FIXO), (AJUDA, MENU_INLINE)], False
     if cmd == 'ajuda':
-        return AJUDA, False
+        return [(AJUDA, MENU_INLINE)], False
+    if cmd == 'menu':
+        return [('Menu:', MENU_INLINE)], False
+    if cmd == 'buscar' and not args:
+        return [('Mande o nome (ou parte do nome) da serie.', _mk(MENU_RODAPE))], False
+    if cmd == 'add' and not args:
+        return [('Para adicionar, mande: /add nome da serie  (ou /add id|link do TMDB).\nOpcoes no fim: esposa, streaming, visto.',
+                 _mk(MENU_RODAPE))], False
     if cmd in COMANDOS_QUE_GRAVAM and antigo:
-        return 'Esse comando e antigo (o programa estava fechado). Mande de novo se ainda quiser.', False
-    if cmd not in COMANDOS_QUE_GRAVAM | {'assistir', 'serie', 'semana', 'stats'}:
-        return f'Comando /{cmd} desconhecido. Mande /ajuda.', False
+        return [('Esse comando e antigo (o programa estava fechado). Mande de novo se ainda quiser.', _mk(MENU_RODAPE))], False
+    if cmd not in COMANDOS_QUE_GRAVAM | {'assistir', 'serie', 'semana', 'stats', 'buscar'}:
+        return [(f'Comando /{cmd} desconhecido. Toque em Menu ou mande /ajuda.', _mk(MENU_RODAPE))], False
     ctx = Ctx(L, pasta, envs)
     if cmd == 'assistir':
-        return cmd_assistir(ctx)
+        return _fim(ctx, *cmd_assistir(ctx))
     if cmd == 'serie':
-        return cmd_serie(ctx, args)
+        return _fim(ctx, *cmd_serie(ctx, args))
+    if cmd == 'buscar':
+        return _fim(ctx, *cmd_busca(ctx, args))
     if cmd == 'semana':
-        return cmd_semana(ctx)
+        return _fim(ctx, *cmd_semana(ctx))
     if cmd == 'stats':
-        return cmd_stats(ctx)
+        return _fim(ctx, *cmd_stats(ctx))
     if cmd == 'visto':
-        return cmd_marcar(ctx, args, 'visto')
+        return _fim(ctx, *cmd_marcar(ctx, args, 'visto'))
     if cmd == 'ate':
-        return cmd_marcar(ctx, args, 'ate')
+        return _fim(ctx, *cmd_marcar(ctx, args, 'ate'))
     if cmd == 'temporada':
-        return cmd_temporada(ctx, args)
+        return _fim(ctx, *cmd_temporada(ctx, args))
     if cmd == 'desfazer':
-        return cmd_desfazer(ctx)
-    return cmd_add(ctx, args)
+        return _fim(ctx, *cmd_desfazer(ctx))
+    return _fim(ctx, *cmd_add(ctx, args))
 
 
-def _responder(cfg_tg, chat, texto):
-    for parte in av._partes(texto):
-        av._tg(cfg_tg['token'], 'sendMessage', chat_id=chat, text=parte, disable_web_page_preview=True)
+def processar(L, pasta, envs, texto, antigo=False):
+    """Versao simples (so o texto): (resposta, mudou_algo)."""
+    msgs, mud = processar_ex(L, pasta, envs, texto, antigo)
+    return '\n\n'.join(t for t, _m in msgs), mud
+
+
+def _serie_por_id(ctx, ident):
+    return next((ctx.por_chave[k] for k in ctx.series if _id(k) == ident and k in ctx.por_chave), None)
+
+
+def tratar_botao(L, pasta, envs, data):
+    """Toque num botao (callback_data). Devolve ([(texto, botoes)], mudou_algo)."""
+    ctx = Ctx(L, pasta, envs)
+    tipo, _, resto = data.partition(':')
+    if tipo == 'm':
+        if resto == 'm':
+            return [('Menu:', MENU_INLINE)], False
+        if resto == 'a':
+            return _fim(ctx, *cmd_assistir(ctx))
+        if resto == 's':
+            return _fim(ctx, *cmd_semana(ctx))
+        if resto == 't':
+            return _fim(ctx, *cmd_stats(ctx))
+        if resto == 'd':
+            return _fim(ctx, *cmd_desfazer(ctx))
+        if resto == 'b':
+            return [('Mande o nome (ou parte do nome) da serie.', _mk(MENU_RODAPE))], False
+        if resto == 'n':
+            return [('Mande o nome da serie para eu procurar no TMDB, assim: /add nome da serie\n(ou /add id|link; opcoes no fim: esposa, streaming, visto).',
+                     _mk(MENU_RODAPE))], False
+    elif tipo in ('f', 'v'):
+        r = _serie_por_id(ctx, resto)
+        if not r:
+            return [('Nao achei essa serie (mudou?). Toque em Assistir agora.', _mk([('Assistir agora', 'm:a')] + MENU_RODAPE))], False
+        if tipo == 'f':
+            return _fim(ctx, *cmd_serie(ctx, r['serie']))
+        return _fim(ctx, *cmd_marcar(ctx, r['serie'], 'visto'))
+    elif tipo == 'p':
+        return _fim(ctx, *_resultados_tmdb(ctx, resto))
+    elif tipo == 'a' and resto.isdigit():
+        return _fim(ctx, *_escolha_grupo(ctx, int(resto)))
+    elif tipo == 'A':
+        tid, _, gs = resto.partition(':')
+        if tid.isdigit() and len(gs) == 2:
+            return _fim(ctx, *cmd_add(ctx, f"{tid}{' esposa' if gs[0] == '1' else ''}{' streaming' if gs[1] == '1' else ''}"))
+    return [('Botao nao reconhecido.', _mk(MENU_RODAPE))], False
+
+
+def _responder(cfg_tg, chat, msgs, editar=None):
+    """Envia as mensagens (texto, botoes). editar = id da mensagem do botao tocado: a 1a substitui ela (sem encher o chat)."""
+    for i, (texto, markup) in enumerate(msgs):
+        partes = av._partes(texto) or ['(vazio)']
+        for j, parte in enumerate(partes):
+            extra = {'reply_markup': markup} if markup and j == len(partes) - 1 else {}
+            if editar and i == 0 and j == 0 and len(partes) == 1 and (not markup or 'inline_keyboard' in markup):
+                try:
+                    av._tg(cfg_tg['token'], 'editMessageText', chat_id=chat, message_id=editar, text=parte, disable_web_page_preview=True, **extra)
+                    continue
+                except ext.ErroExterno:
+                    pass                                          # igual ao anterior / mensagem antiga: manda uma nova
+            av._tg(cfg_tg['token'], 'sendMessage', chat_id=chat, text=parte, disable_web_page_preview=True, **extra)
 
 
 def atender(L, pasta, envs, log=None, agora=None):
-    """Le as mensagens novas do bot e responde. Devolve (comandos tratados, mudou_algo). Nunca levanta erro de rede."""
+    """Le as mensagens e toques em botoes novos do bot e responde. Devolve (tratados, mudou_algo). Nunca levanta erro de rede."""
     log = log or (lambda t: None)
     tg = av.telegram_cfg(envs)
     if not tg or not av._sim(ext.pega_env(envs, 'TELEGRAM_COMANDOS'), True):
         return 0, False
     db = L.banco(pasta)
     try:
-        if not pdb.meta_ler(db, 'bot_menu_v1'):
+        if not pdb.meta_ler(db, 'bot_menu_v2'):
             av._tg(tg['token'], 'setMyCommands', commands=[{'command': c, 'description': d} for c, d in MENU])
-            pdb.meta_gravar(db, 'bot_menu_v1', '1')
-        corpo = {'timeout': 0, 'limit': 20, 'allowed_updates': ['message']}
+            av._tg(tg['token'], 'setChatMenuButton', menu_button={'type': 'commands'})
+            pdb.meta_gravar(db, 'bot_menu_v2', '1')
+        corpo = {'timeout': 0, 'limit': 20, 'allowed_updates': ['message', 'callback_query']}
         off = pdb.meta_ler(db, 'bot_offset')
         if off:
             corpo['offset'] = int(off)
@@ -482,26 +639,37 @@ def atender(L, pasta, envs, log=None, agora=None):
     agora = agora or time.time()
     for u in ups:
         pdb.meta_gravar(db, 'bot_offset', u['update_id'] + 1)   # confirma antes de tratar: um comando nunca roda duas vezes
-        msg = u.get('message') or {}
+        cb = u.get('callback_query')
+        msg = (cb or {}).get('message') or u.get('message') or {}
         chat = str((msg.get('chat') or {}).get('id', ''))
-        texto = msg.get('text')
+        texto = (cb or {}).get('data') if cb else msg.get('text')
         if not texto or chat not in tg['chats']:
             if texto:
                 log(f'Bot: mensagem de chat nao autorizado ({chat}) ignorada.')
             continue
-        idade = agora - float(msg.get('date') or agora)
-        if idade > IDADE_MAX_LER:
-            continue
+        if cb:
+            try:
+                av._tg(tg['token'], 'answerCallbackQuery', callback_query_id=cb['id'])      # tira o "relogio" do botao
+            except ext.ErroExterno:
+                pass
+            idade = 0
+        else:
+            idade = agora - float(msg.get('date') or agora)
+            if idade > IDADE_MAX_LER:
+                continue
         try:
-            resp, mud = processar(L, pasta, envs, texto, antigo=idade > IDADE_MAX_GRAVAR)
+            if cb:
+                msgs, mud = tratar_botao(L, pasta, envs, texto)
+            else:
+                msgs, mud = processar_ex(L, pasta, envs, texto, antigo=idade > IDADE_MAX_GRAVAR)
         except Exception as e:
-            resp, mud = f'Deu erro: {e}', False
+            msgs, mud = [(f'Deu erro: {e}', _mk(MENU_RODAPE))], False
             try:
                 L.registrar_erro(pasta, 'bot', traceback.format_exc())
             except Exception:
                 pass
         try:
-            _responder(tg, chat, resp)
+            _responder(tg, chat, msgs, editar=msg.get('message_id') if cb else None)
         except ext.ErroExterno as e:
             log(f'Bot: nao consegui responder: {e}')
         n += 1
