@@ -9,6 +9,7 @@ import os
 import queue
 import re
 import threading
+import webbrowser
 import tkinter as tk
 from datetime import datetime
 from tkinter import filedialog, messagebox, ttk
@@ -89,6 +90,171 @@ class _Base(ttk.Frame):
         pass
 
 
+class JanelaElenco(tk.Toplevel):
+    """Elenco de uma serie e ficha de cada artista (TMDB), consultados so quando voce abre a janela. Nada e gravado."""
+
+    def __init__(self, pai, app, logica, nome, tid, chave, no_controle):
+        super().__init__(pai)
+        self.chave, self.no_controle, self.elenco, self.fichas, self._foto = chave, no_controle, [], {}, None
+        self.title(f'Elenco - {nome}')
+        self.transient(pai.winfo_toplevel())
+        _posicionar(self, 980, 640)
+        try:
+            ico = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'icone.ico')
+            if os.path.exists(ico):
+                self.iconbitmap(ico)
+        except tk.TclError:
+            pass
+        ttk.Label(self, text=nome, font=('Segoe UI', 12, 'bold'), padding=(10, 8, 10, 0)).pack(anchor='w')
+        topo = ttk.Frame(self, padding=(10, 4))
+        topo.pack(fill='x')
+        ttk.Label(topo, text='Filtrar:').pack(side='left')
+        self.var_f = tk.StringVar()
+        ttk.Entry(topo, textvariable=self.var_f, width=28).pack(side='left', padx=6)
+        self.var_f.trace_add('write', lambda *_: self.listar())
+        self.var_msg = tk.StringVar()
+        ttk.Label(topo, textvariable=self.var_msg).pack(side='left', padx=10)
+        meio = ttk.Frame(self, padding=(10, 0))
+        meio.pack(fill='both', expand=True)
+        esq = ttk.LabelFrame(meio, text='Elenco (clique para ver a ficha)', padding=4)
+        esq.pack(side='left', fill='y')
+        self.lista = tk.Listbox(esq, width=44, exportselection=False, font=('Segoe UI', 10))
+        sb = ttk.Scrollbar(esq, orient='vertical', command=self.lista.yview)
+        self.lista.configure(yscrollcommand=sb.set)
+        self.lista.pack(side='left', fill='y', expand=True)
+        sb.pack(side='right', fill='y')
+        self.lista.bind('<<ListboxSelect>>', self.mostrar)
+        dire = ttk.LabelFrame(meio, text='Ficha', padding=6)
+        dire.pack(side='left', fill='both', expand=True, padx=(10, 0))
+        cab = ttk.Frame(dire)
+        cab.pack(fill='x')
+        self.foto = tk.Label(cab, borderwidth=0)
+        self.foto.pack(side='left', padx=(0, 10))
+        self.var_cab = tk.StringVar()
+        ttk.Label(cab, textvariable=self.var_cab, justify='left', wraplength=520).pack(side='left', anchor='n')
+        self.redes = ttk.Frame(dire)
+        self.redes.pack(fill='x', pady=(6, 2))
+        self.texto = tk.Text(dire, wrap='word', height=14, font=('Segoe UI', 10), borderwidth=0, state='disabled')
+        self.texto.pack(fill='both', expand=True)
+        ttk.Button(self, text='Fechar', command=self.destroy).pack(anchor='e', padx=10, pady=8)
+        self._tid, self._chave_api = tid, chave
+        self.after(50, self.carregar)
+
+    def _espera(self, ligar):
+        self.config(cursor='watch' if ligar else '')
+        self.update_idletasks()
+
+    def carregar(self):
+        self._espera(True)
+        try:
+            self.elenco = ext.tmdb_elenco(self._tid, self._chave_api)
+        except Exception as e:
+            self.var_msg.set(f'TMDB indisponivel: {e}')
+            return
+        finally:
+            self._espera(False)
+        self.listar()
+
+    def listar(self):
+        alvo = self.var_f.get().strip().lower()
+        self._vis = [p for p in self.elenco if alvo in p['nome'].lower() or alvo in p['personagem'].lower()]
+        self.lista.delete(0, 'end')
+        for p in self._vis:
+            self.lista.insert('end', p['nome'] + (f"  -  {p['personagem']}" if p['personagem'] else '') +
+                              (f"  ({p['episodios']} ep)" if p['episodios'] else ''))
+        self.var_msg.set(f'{len(self._vis)} de {len(self.elenco)} artista(s).' if self.elenco else 'Sem elenco no TMDB para esta serie.')
+
+    def _escrever(self, txt):
+        self.texto.configure(state='normal')
+        self.texto.delete('1.0', 'end')
+        self.texto.insert('1.0', txt)
+        self.texto.configure(state='disabled')
+
+    def mostrar(self, _e=None):
+        s = self.lista.curselection()
+        if not s:
+            return
+        p = self._vis[s[0]]
+        if p['id'] not in self.fichas:
+            self._espera(True)
+            try:
+                self.fichas[p['id']] = ext.tmdb_pessoa(p['id'], self._chave_api)
+            except Exception as e:
+                self.var_msg.set(f'Nao consegui a ficha: {e}')
+                return
+            finally:
+                self._espera(False)
+        f = self.fichas[p['id']]
+        linhas = [f['nome'] or p['nome']]
+        if f['tambem']:
+            linhas.append('Tambem conhecido(a) como: ' + f['tambem'])
+        if f['nascimento']:
+            linhas.append(f"Nascimento: {ext.data_br(f['nascimento'])}" + (f"  ({f['idade']} anos)" if f['idade'] != '' and not f['falecimento'] else '')
+                          + (f"  -  {f['local']}" if f['local'] else ''))
+        if f['falecimento']:
+            linhas.append(f"Falecimento: {ext.data_br(f['falecimento'])}" + (f"  (aos {f['idade']} anos)" if f['idade'] != '' else ''))
+        if f['area']:
+            linhas.append('Area: ' + f['area'])
+        self.var_cab.set('\n'.join(linhas))
+        self._poster(f['foto'])
+        for w in self.redes.winfo_children():
+            w.destroy()
+        for rotulo, url in f['redes']:
+            ttk.Button(self.redes, text=rotulo, command=lambda u=url: webbrowser.open(u)).pack(side='left', padx=(0, 4))
+        if not f['redes']:
+            ttk.Label(self.redes, text='Sem redes sociais cadastradas no TMDB.').pack(side='left')
+        bio = f['bio'] or 'Sem biografia no TMDB.'
+        obras = []
+        for t in f['trabalhos'][:25]:
+            marca = '   <-- no seu controle' if ext.chave_serie(t['nome']) in self.no_controle else ''
+            obras.append(f"{t['ano'] or '----'}  {t['nome']}" + (f"  como {t['personagem']}" if t['personagem'] else '')
+                         + (f"  ({t['episodios']} ep)" if t['episodios'] else '') + marca)
+        self._escrever(bio + '\n\nSeries (mais recentes primeiro):\n' + ('\n'.join(obras) if obras else 'Nenhuma serie listada.'))
+
+    def _poster(self, caminho):
+        self._foto = None
+        self.foto.configure(image='')
+        if not caminho:
+            return
+        try:
+            import base64
+            import io as _io
+            from PIL import Image
+            img = Image.open(_io.BytesIO(ext._http_bytes('https://image.tmdb.org/t/p/w185' + caminho, timeout=20))).convert('RGB')
+            img = img.resize((92, max(1, round(img.height * 92 / img.width))))
+            b = _io.BytesIO()
+            img.save(b, format='PNG')
+            self._foto = tk.PhotoImage(data=base64.b64encode(b.getvalue()))
+            self.foto.configure(image=self._foto)
+        except Exception:
+            pass                                          # sem Pillow ou sem foto: a ficha segue sem a imagem
+
+
+def abrir_elenco(aba, nome):
+    """Abre o elenco da serie `nome` (aba = aba que chamou). Mostra aviso se faltar a chave do TMDB."""
+    chave = ext.tmdb_chave(aba.envs())
+    if not chave:
+        messagebox.showinfo('Elenco', 'Defina TMDB_API_KEY no .env para consultar o elenco.')
+        return
+    aba.config(cursor='watch')
+    aba.update_idletasks()
+    try:
+        db = aba.db
+        cal = pdb.ler_calendario(db)
+        tid = ext.tmdb_id_da_serie(nome, pdb.ler_estado(db), cal, chave)
+        with pdb.conexao(db) as c:
+            no_controle = {ext.chave_serie(r['serie']) for r in c.execute('SELECT serie FROM grupos WHERE ativo = 1')}
+    except Exception as e:
+        messagebox.showerror('Elenco', f'Nao consegui consultar o TMDB: {e}')
+        return
+    finally:
+        aba.config(cursor='')
+    if not tid:
+        messagebox.showinfo('Elenco', f'Nao achei "{nome}" no TMDB.')
+        return
+    JanelaElenco(aba, aba.app, aba.logica, nome, tid, chave, no_controle)
+
+
 # ====================================================================== aba Series
 class AbaSeries(_Base):
     """Uma linha por serie: ultimo visto, proximo a assistir, quantos na fila, o que falta, proximo lancamento (TMDB)
@@ -112,11 +278,13 @@ class AbaSeries(_Base):
         self.btn_cal.pack(side='left', padx=6)
         ttk.Button(barra, text='Exportar calendario (.ics)...', command=self.exportar_ics).pack(side='left')
         ttk.Button(barra, text='Adicionar series...', command=self.adicionar_series).pack(side='left', padx=6)
+        ttk.Button(barra, text='Adicionar por ID do TMDB...', command=self.adicionar_por_id).pack(side='left')
         ttk.Button(barra, text='Mudar grupo...', command=self.mudar_grupo).pack(side='left')
         ttk.Button(barra, text='Marcar visto (streaming)...', command=self.marcar_streaming).pack(side='left', padx=6)
         ttk.Button(barra, text='Definir quais sao streaming...', command=lambda: self.app.aba_streaming.definir_streaming()).pack(side='left')
         ttk.Button(barra, text='Todas em exibicao', command=self.todas_em_exibicao).pack(side='left', padx=6)
         ttk.Button(barra, text='Remover serie...', command=self.remover_serie).pack(side='left')
+        ttk.Button(barra, text='Elenco...', command=self.ver_elenco).pack(side='left', padx=6)
         self.var_modo = tk.StringVar(value='cartoes')
         ttk.Label(barra, text='Ver como:').pack(side='left', padx=(12, 2))
         ttk.Radiobutton(barra, text='Cartoes', variable=self.var_modo, value='cartoes', command=self.trocar_modo).pack(side='left')
@@ -399,6 +567,13 @@ class AbaSeries(_Base):
             lista_t.selection_set(idx)
             ep_sel()
 
+    def ver_elenco(self):
+        sel = self.arv.selection()
+        if not sel or sel[0] not in self.por_iid:
+            messagebox.showinfo('Elenco', 'Selecione uma serie (clique no cartao ou na linha).')
+            return
+        abrir_elenco(self, self.por_iid[sel[0]]['serie'])
+
     def remover_serie(self):
         """Tira a serie selecionada do controle (tabela de grupos). Faz copia do banco antes; nao apaga videos nem historico."""
         sel = self.arv.selection()
@@ -586,6 +761,23 @@ class AbaSeries(_Base):
     def _marcar_cartao(self, iid):
         for k, q in self.cartoes.items():
             q.configure(highlightbackground=AZUL if k == iid else '#c8c8c8', highlightthickness=3 if k == iid else 1)
+
+    def localizar(self, chave):
+        """Seleciona a serie `chave` (busca global): no modo cartoes rola ate o cartao; na tabela, mostra a linha."""
+        iid = next((i for i, x in self.por_iid.items() if x['chave'] == chave), None)
+        if not iid:
+            self.var_msg.set('Serie nao aparece nesta aba (status pausada/finalizada ou fora do filtro).')
+            return False
+        self.clicar_cartao(iid)
+        try:
+            card = self.cartoes.get(iid)
+            if card is not None and self.var_modo.get() == 'cartoes':
+                self.update_idletasks()
+                total = max(1, self.grade.winfo_height())
+                self.tela_cartoes.yview_moveto(max(0, card.winfo_y() - 6) / total)
+        except tk.TclError:
+            pass
+        return True
 
     def clicar_cartao(self, iid):
         self.arv.selection_set(iid)
@@ -862,6 +1054,187 @@ class AbaSeries(_Base):
         ttk.Button(linha, text='Adicionar', command=adicionar).pack(side='left', padx=6)
         ttk.Button(linha, text='Fechar', command=win.destroy).pack(side='left')
 
+    def adicionar_por_id(self):
+        """Inclui uma serie pelo codigo (ou link) do TMDB: o codigo fica gravado e o calendario/streaming/poster dela sao buscados."""
+        chave = ext.tmdb_chave(self.envs())
+        if not chave:
+            messagebox.showinfo('Adicionar por ID', 'Defina TMDB_API_KEY no .env para consultar o TMDB.')
+            return
+        L = self.logica
+        pasta_cfg = L.dir_cfg(self.app.pasta)
+        try:
+            db = self.db
+            grupos = sorted({v for v in pdb.ler_dict(db, 'grupos').values() if v} | {
+                n for n in os.listdir(self.app.pasta) if os.path.isdir(os.path.join(self.app.pasta, n)) and not n.startswith('_')})
+        except OSError:
+            grupos = []
+        grupos = grupos or ['Eu']
+        win = tk.Toplevel(self)
+        win.title('Adicionar serie pelo ID do TMDB')
+        win.transient(self.winfo_toplevel())
+        _posicionar(win, 560, 420)
+        try:
+            ico = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'icone.ico')
+            if os.path.exists(ico):
+                win.iconbitmap(ico)
+        except tk.TclError:
+            pass
+        ttk.Label(win, text='Cole o ID ou o link da serie no TMDB (ex.: 272418 ou themoviedb.org/tv/272418-robin-hood).',
+                  padding=(10, 10, 10, 4), wraplength=520).pack(anchor='w')
+        l1 = ttk.Frame(win, padding=(10, 2))
+        l1.pack(fill='x')
+        var_id = tk.StringVar()
+        ent = ttk.Entry(l1, textvariable=var_id, width=46)
+        ent.pack(side='left')
+        var_info = tk.StringVar()
+        ttk.Label(win, textvariable=var_info, padding=(10, 6), wraplength=520, justify='left').pack(anchor='w')
+        l2 = ttk.Frame(win, padding=(10, 2))
+        l2.pack(fill='x')
+        ttk.Label(l2, text='Nome no controle:').pack(side='left')
+        var_nome = tk.StringVar()
+        ttk.Entry(l2, textvariable=var_nome, width=40).pack(side='left', padx=6)
+        l3 = ttk.Frame(win, padding=(10, 4))
+        l3.pack(fill='x')
+        ttk.Label(l3, text='Grupo:').pack(side='left')
+        var_g = tk.StringVar(value='Eu' if 'Eu' in grupos else grupos[0])
+        ttk.Combobox(l3, textvariable=var_g, values=grupos, state='readonly', width=18).pack(side='left', padx=6)
+        var_stream = tk.BooleanVar(value=False)
+        ttk.Checkbutton(win, text='Vejo por streaming (aparece na aba Streaming; sem arquivos)', variable=var_stream).pack(anchor='w', padx=10)
+        var_visto = tk.BooleanVar(value=False)
+        ttk.Checkbutton(win, text='Ja assisti tudo ate o ultimo episodio lancado (nao entra nas estatisticas do mes)',
+                        variable=var_visto).pack(anchor='w', padx=10)
+        var_r = tk.StringVar()
+        ttk.Label(win, textvariable=var_r, padding=10, wraplength=520, justify='left').pack(anchor='w')
+        dados = {}
+
+        def buscar():
+            tid = ext.tmdb_id_de_texto(var_id.get())
+            if not tid:
+                var_r.set('Nao entendi o ID. Use so o numero ou o link da pagina da serie (.../tv/272418-...).')
+                return
+            win.config(cursor='watch')
+            win.update_idletasks()
+            try:
+                f = ext.tmdb_ficha_serie(tid, chave)
+            except Exception as e:
+                var_r.set(f'Nao achei no TMDB: {e}')
+                dados.clear()
+                return
+            finally:
+                win.config(cursor='')
+            nome = re.sub(r'\s*[:/\\*?"<>|]+\s*', ' ', f['nome']).strip()
+            with pdb.conexao(self.db) as c:
+                conhecidas = {ext.chave_serie(r['serie']) for r in c.execute('SELECT serie FROM grupos')}
+            if ext.chave_serie(nome) in conhecidas and f['ano']:
+                nome = f"{nome} ({f['ano']})"                  # ja existe uma com esse nome: o ano diferencia
+            dados.update({'tid': tid, 'f': f})
+            var_nome.set(nome)
+            var_info.set(f"{f['nome']}" + (f" ({f['ano']})" if f['ano'] else '') + f"  -  {f['situacao'] or 'sem status'}  -  "
+                         f"{f['temporadas']} temporada(s), {f['episodios']} episodio(s).")
+            var_r.set('Confira o nome e clique em Adicionar.')
+
+        def adicionar():
+            if not dados:
+                buscar()
+                if not dados:
+                    return
+            nome = var_nome.get().strip()
+            if not nome or any(c in nome for c in '\\/:*?"<>|'):
+                var_r.set('Nome vazio ou com caractere invalido (\\ / : * ? " < > |).')
+                return
+            try:
+                db = self.db
+                existentes = pdb.chaves_conhecidas(db, 'grupos')
+                if nome.lower() in existentes:                  # o ano no nome ('Robin Hood (2025)') separa series de mesmo nome
+                    var_r.set('Ja existe uma serie com esse nome no controle. Mude o nome (ex.: acrescente o ano).')
+                    return
+                os.makedirs(os.path.join(pasta_cfg, 'backups'), exist_ok=True)
+                pdb.copiar_banco(db, os.path.join(pasta_cfg, 'backups', f"padronizar_antes_de_adicionar_{datetime.now():%Y%m%d_%H%M%S}.db"))
+                with pdb.conexao(db) as c:
+                    c.execute('INSERT OR IGNORE INTO grupos (chave, serie, valor, ativo) VALUES (?, ?, ?, 1)', (nome.lower(), nome, var_g.get()))
+                est = pdb.ler_estado(db).get(nome.lower()) or {}
+                est['tmdb'] = dados['tid']
+                pdb.gravar_estado(db, {nome.lower(): est})
+                if var_stream.get():
+                    fl = self._ler_lista('series_streaming') | {nome.lower()}
+                    pdb.gravar_config(db, 'series_streaming', '|'.join(sorted(fl)))
+            except (OSError, ValueError) as e:
+                var_r.set(f'Nao gravou: {e}')
+                return
+            self.recarregar()
+            try:
+                self.app.aba_streaming.recarregar()
+            except Exception:
+                pass
+            var_r.set(f'"{nome}" adicionada ao grupo "{var_g.get()}" (TMDB {dados["tid"]}). Buscando calendario e onde assistir...')
+            self.var_msg.set(var_r.get())
+            self._atualizar_uma(nome, chave, var_r, marcar_visto=var_visto.get())
+            dados.clear()
+
+        ttk.Button(l1, text='Buscar', command=buscar).pack(side='left', padx=6)
+        ent.bind('<Return>', lambda e: buscar())
+        b = ttk.Frame(win, padding=10)
+        b.pack(fill='x')
+        ttk.Button(b, text='Adicionar', command=adicionar).pack(side='left')
+        ttk.Button(b, text='Fechar', command=win.destroy).pack(side='left', padx=6)
+        ent.focus_set()
+
+    def _atualizar_uma(self, nome, chave, var_r, marcar_visto=False):
+        """Em segundo plano: calendario + onde assistir + poster de uma serie; opcionalmente define o ultimo visto = ultimo lancado."""
+        db = self.db
+        estado = pdb.ler_estado(db)
+        fila = queue.Queue()
+
+        def trabalho():
+            try:
+                _ok, erros, novos = ext.atualizar_calendario(db, [nome], chave, estado)
+                if novos:
+                    pdb.gravar_estado(db, novos)
+                cal = pdb.ler_calendario(db)
+                try:
+                    ext.atualizar_streaming(db, [nome], chave, estado, cal)
+                except ext.ErroExterno:
+                    pass
+                try:
+                    ext.atualizar_posters_tmdb([nome], chave, pdb.ler_estado(db), cal, self.app.biblioteca._pasta_posters(), self.app.biblioteca.POSTER_L)
+                except Exception:
+                    pass
+                msg = f'"{nome}": calendario atualizado.'
+                r = cal.get(nome.lower())
+                if erros:
+                    msg = f'"{nome}": ' + '; '.join(t for _n, t in erros)
+                elif marcar_visto and r and r.get('ult_t') and r.get('ult_e'):
+                    pdb.backup_tabela(db, 'ultimos_vistos')
+                    pdb.salvar_linha(db, 'ultimos_vistos', nome, f"S{int(r['ult_t']):02d}E{int(r['ult_e']):02d}", 1, None)
+                    msg += f" Ultimo visto definido em S{int(r['ult_t']):02d}E{int(r['ult_e']):02d}."
+                fila.put(msg)
+            except Exception as e:
+                fila.put(f'Nao consegui consultar o TMDB: {e}')
+
+        threading.Thread(target=trabalho, daemon=True).start()
+
+        def espera():
+            try:
+                t = fila.get_nowait()
+            except queue.Empty:
+                self.after(400, espera)
+                return
+            try:
+                self.app.biblioteca.carregar_jf()
+            except Exception:
+                pass
+            self.recarregar()
+            try:
+                self.app.aba_streaming.recarregar()
+            except Exception:
+                pass
+            self.var_msg.set(t)
+            try:
+                var_r.set(t)
+            except tk.TclError:
+                pass
+        self.after(400, espera)
+
     def _marcar_ja_vistas(self, nomes, chave, var_r):
         """Em segundo plano: consulta o TMDB, grava o calendario e define "Ultimos vistos" = ultimo episodio ja lancado.
         So mexe na tabela ultimos_vistos (nada vai para assistidas, entao as estatisticas do mes nao mudam)."""
@@ -997,7 +1370,52 @@ class AbaEstatisticas(_Base):
         self.var_disco = tk.StringVar()
         ttk.Label(e2, textvariable=self.var_disco, wraplength=420, justify='left').pack(anchor='w', pady=(4, 0))
         corpo.add(e2, weight=1)
+        e3 = ttk.LabelFrame(corpo, text='Series por canal (duplo clique na serie para ir ate ela)', padding=4)
+        self.t_canais = ttk.Treeview(e3, columns=('info',), show='tree headings', height=8, selectmode='browse')
+        self.t_canais.heading('#0', text='Canal / serie')
+        self.t_canais.heading('info', text='Grupo / ultimo visto')
+        self.t_canais.column('#0', width=230)
+        self.t_canais.column('info', width=150)
+        sbc = ttk.Scrollbar(e3, orient='vertical', command=self.t_canais.yview)
+        self.t_canais.configure(yscrollcommand=sbc.set)
+        sbc.pack(side='right', fill='y')
+        self.t_canais.pack(side='left', fill='both', expand=True)
+        self.t_canais.bind('<Double-1>', self.ir_para_serie)
+        self.t_canais.bind('<Return>', self.ir_para_serie)
+        self.t_canais.tag_configure('canal', font=NEGRITO)
+        self._canal_serie = {}
+        corpo.add(e3, weight=1)
         self.rodape()
+
+    def _canais(self):
+        db = self.db
+        with pdb.conexao(db) as c:
+            grupos = {r['chave']: (r['serie'], r['valor']) for r in c.execute('SELECT chave, serie, valor FROM grupos WHERE ativo = 1')}
+        info = pdb.ler_series_info(db)
+        grupos = {k: v for k, v in grupos.items() if (info.get(k) or {}).get('status', 'acompanhando') == 'acompanhando'}
+        aberto = {self.t_canais.item(i, 'text').rsplit(' (', 1)[0] for i in self.t_canais.get_children() if self.t_canais.item(i, 'open')}
+        self.t_canais.delete(*self.t_canais.get_children())
+        self._canal_serie = {}
+        for n, (canal, lista) in enumerate(ext.series_por_canal(grupos, pdb.ler_streaming(db), self._ler_lista('series_streaming'),
+                                                                pdb.ler_dict(db, 'ultimos_vistos'))):
+            pid = self.t_canais.insert('', 'end', iid=f'c{n}', text=f'{canal} ({len(lista)})', open=canal in aberto, tags=('canal',))
+            for j, s in enumerate(lista):
+                iid = f'c{n}s{j}'
+                self._canal_serie[iid] = s['chave']
+                self.t_canais.insert(pid, 'end', iid=iid, text=s['serie'], values=(f"{s['grupo']}  |  {s['visto']}" + ('  |  streaming' if s['streaming'] else ''),))
+
+    def ir_para_serie(self, _e=None):
+        sel = self.t_canais.selection()
+        if not sel:
+            return
+        chave = self._canal_serie.get(sel[0])
+        if not chave:                                         # linha do canal: abre/fecha
+            self.t_canais.item(sel[0], open=not self.t_canais.item(sel[0], 'open'))
+            return
+        aba = self.app.aba_series
+        self.app.abas.select(aba)
+        aba.recarregar()
+        aba.localizar(chave)
 
     def recarregar(self):
         db = self.db
@@ -1007,6 +1425,10 @@ class AbaEstatisticas(_Base):
         self.var_resumo.set(f"Assistidos no total: {st['total']}   |   neste mes: {st['mes_atual']}   |   ultimos 30 dias: {st['ultimos_30']}"
                             + (f'   |   ultimo em {ult}' if ult else ''))
         self.desenhar()
+        try:
+            self._canais()
+        except Exception as e:
+            self.var_msg.set(f'Series por canal: {e}')
         self.t_series.delete(*self.t_series.get_children())
         for i, (serie, n) in enumerate(st['series'].most_common(60)):
             self.t_series.insert('', 'end', iid=f'a{i}', values=(serie, n))
@@ -1228,7 +1650,10 @@ class AbaStreaming(_Base):
         if not x['disp']:
             cb.state(['disabled'])
         cb.pack(anchor='w', pady=(6, 0))
-        ttk.Button(corpo, text='Temporadas...', command=lambda: self.mais_opcoes(x)).pack(anchor='w', pady=(4, 0))
+        bt = ttk.Frame(corpo)
+        bt.pack(anchor='w', pady=(4, 0))
+        ttk.Button(bt, text='Temporadas...', command=lambda: self.mais_opcoes(x)).pack(side='left')
+        ttk.Button(bt, text='Elenco...', command=lambda: abrir_elenco(self, x['serie'])).pack(side='left', padx=(6, 0))
         return c
 
     def marcar_proximo(self, r, var=None):

@@ -227,9 +227,15 @@ def testar_tmdb(chave):
 
 def tmdb_achar_serie(nome, chave):
     """Codigo TMDB da serie cujo nome (sem acentos/pontuacao) e igual ao procurado; None se nao achar com seguranca."""
-    alvo = norm(nome)
-    dados = _tmdb('/search/tv', chave, query=nome) or {}
+    m = re.search(r'\s*[\(\[]\s*((?:19|20)\d{2})\s*[\)\]]\s*$', nome)      # "Robin Hood (2025)": o ano separa series de mesmo nome
+    ano = m.group(1) if m else None
+    base = nome[:m.start()].strip() if m else nome
+    alvo = norm(base)
+    dados = _tmdb('/search/tv', chave, query=base) or {}
     iguais = [r for r in dados.get('results') or [] if alvo in (norm(r.get('name')), norm(r.get('original_name')))]
+    if ano:
+        do_ano = [r for r in iguais if (r.get('first_air_date') or '')[:4] == ano]
+        iguais = do_ano or iguais
     if not iguais:
         return None
     # varias com o mesmo nome (ex.: "FBI", "Trinity"): fica a mais recente, que costuma ser a que ainda esta no ar
@@ -598,6 +604,143 @@ def jellyfin_posters(cfg, series, pasta_cache, largura=110, altura=165):
             os.replace(arq + '.tmp', arq)
         saida[s['serie'].lower()] = arq
     return saida
+
+
+def tmdb_elenco(tid, chave, maximo=80):
+    """Elenco da serie (todas as temporadas) pelo TMDB, na ordem de destaque. Consulta so quando pedido; nada e guardado.
+    [{'id','nome','personagem','episodios','foto'}]"""
+    d = _tmdb(f'/tv/{int(tid)}/aggregate_credits', chave, language='pt-BR') or {}
+    saida = []
+    for p in sorted(d.get('cast') or [], key=lambda x: x.get('order', 9999))[:maximo]:
+        papeis = sorted(p.get('roles') or [], key=lambda r: -(r.get('episode_count') or 0))
+        saida.append({'id': p.get('id'), 'nome': p.get('name') or '?',
+                      'personagem': ' / '.join(dict.fromkeys(r.get('character') for r in papeis[:2] if r.get('character'))),
+                      'episodios': p.get('total_episode_count') or 0, 'foto': p.get('profile_path') or ''})
+    return saida
+
+
+def redes_sociais(ids, homepage='', pid=None):
+    """[(rotulo, url)] a partir do external_ids de uma pessoa do TMDB."""
+    yt = (ids.get('youtube_id') or '').strip()
+    base = [('Instagram', ids.get('instagram_id'), 'https://www.instagram.com/{}'),
+            ('X (Twitter)', ids.get('twitter_id'), 'https://x.com/{}'),
+            ('Facebook', ids.get('facebook_id'), 'https://www.facebook.com/{}'),
+            ('TikTok', (ids.get('tiktok_id') or '').lstrip('@'), 'https://www.tiktok.com/@{}'),
+            ('YouTube', yt, 'https://www.youtube.com/{}' if yt.startswith('@') else 'https://www.youtube.com/channel/{}'),
+            ('IMDb', ids.get('imdb_id'), 'https://www.imdb.com/name/{}'),
+            ('Wikidata', ids.get('wikidata_id'), 'https://www.wikidata.org/wiki/{}')]
+    saida = [(r, u.format(v)) for r, v, u in base if v]
+    if homepage:
+        saida.append(('Site oficial', homepage))
+    if pid:
+        saida.append(('TMDB', f'https://www.themoviedb.org/person/{int(pid)}'))
+    return saida
+
+
+def tmdb_pessoa(pid, chave):
+    """Ficha de uma pessoa: biografia, nascimento, redes sociais e as series em que atuou. Consulta so quando pedido."""
+    d = _tmdb(f'/person/{int(pid)}', chave, language='pt-BR', append_to_response='external_ids,combined_credits') or {}
+    bio = (d.get('biography') or '').strip()
+    if not bio:                                           # sem texto em portugues: tenta o ingles
+        bio = ((_tmdb(f'/person/{int(pid)}', chave, language='en-US') or {}).get('biography') or '').strip()
+    nasc, morte = d.get('birthday') or '', d.get('deathday') or ''
+    idade = ''
+    try:
+        n = datetime.strptime(nasc, '%Y-%m-%d').date()
+        f = datetime.strptime(morte, '%Y-%m-%d').date() if morte else date.today()
+        idade = f.year - n.year - ((f.month, f.day) < (n.month, n.day))
+    except ValueError:
+        pass
+    trabalhos = []
+    for c in (d.get('combined_credits') or {}).get('cast') or []:
+        if c.get('media_type') != 'tv' or not c.get('name'):
+            continue
+        trabalhos.append({'nome': c['name'], 'personagem': c.get('character') or '', 'episodios': c.get('episode_count') or 0,
+                          'ano': (c.get('first_air_date') or '')[:4]})
+    trabalhos.sort(key=lambda x: x['ano'], reverse=True)
+    return {'id': d.get('id') or pid, 'nome': d.get('name') or '', 'tambem': ', '.join((d.get('also_known_as') or [])[:4]),
+            'nascimento': nasc, 'falecimento': morte, 'idade': idade, 'local': d.get('place_of_birth') or '',
+            'area': d.get('known_for_department') or '', 'bio': bio, 'foto': d.get('profile_path') or '',
+            'redes': redes_sociais(d.get('external_ids') or {}, d.get('homepage') or '', d.get('id') or pid), 'trabalhos': trabalhos}
+
+
+def tmdb_id_de_texto(texto):
+    """Codigo TMDB a partir de '272418' ou de um link (themoviedb.org/tv/272418-robin-hood?language=pt-BR). None se nao achar."""
+    t = (texto or '').strip()
+    m = re.search(r'/tv/(\d+)', t) or re.fullmatch(r'\s*(\d{1,9})\s*', t)
+    return int(m.group(1)) if m else None
+
+
+def tmdb_ficha_serie(tid, chave):
+    """{'nome','original','ano','situacao','temporadas','episodios'} de uma serie do TMDB (nome em portugues quando houver)."""
+    d = _tmdb(f'/tv/{int(tid)}', chave, language='pt-BR') or {}
+    if not d.get('name') and not d.get('original_name'):
+        raise ErroExterno('serie nao encontrada no TMDB')
+    return {'nome': d.get('name') or d.get('original_name'), 'original': d.get('original_name') or '',
+            'ano': (d.get('first_air_date') or '')[:4], 'situacao': d.get('status') or '',
+            'temporadas': d.get('number_of_seasons') or 0, 'episodios': d.get('number_of_episodes') or 0}
+
+
+def series_por_canal(grupos, streaming, marcadas=(), ultimos=None):
+    """Agrupa as series por canal (streaming). grupos = {chave: (nome, grupo)}; streaming = pdb.ler_streaming.
+    Devolve [(canal, [{'chave','serie','grupo','visto','streaming'}...])] do canal com mais series para o com menos;
+    uma serie em varios canais aparece em cada um; sem dado fica em 'Sem informacao'."""
+    ultimos = ultimos or {}
+    por = {}
+    for k, (nome, grupo) in grupos.items():
+        canais = [c.strip() for c in ext_provedores(((streaming.get(k) or {}).get('provedores')) or '').split(', ') if c.strip()]
+        item = {'chave': k, 'serie': nome, 'grupo': grupo, 'visto': ultimos.get(k) or '-', 'streaming': k in marcadas}
+        for c in canais or ['Sem informacao']:
+            por.setdefault(c, []).append(item)
+    for lst in por.values():
+        lst.sort(key=lambda x: x['serie'].lower())
+    return sorted(por.items(), key=lambda kv: (kv[0] == 'Sem informacao', -len(kv[1]), kv[0].lower()))
+
+
+def ext_provedores(texto):
+    return provedores_curtos(texto, 99)
+
+
+def tmdb_poster(tid, chave, pasta, largura=110):
+    """Poster da serie pelo TMDB, convertido para PNG (o tkinter nao le JPG) e guardado em `pasta` (baixa uma vez).
+    Precisa do Pillow (pip install pillow). Devolve o caminho do .png, None se nao houver poster ou se faltar o Pillow."""
+    arq = os.path.join(pasta, f'tmdb_{int(tid)}_{largura}.png')
+    if os.path.exists(arq):
+        return arq
+    try:
+        from PIL import Image
+    except ImportError:
+        return None
+    d = _tmdb(f'/tv/{int(tid)}', chave, language='pt-BR') or {}
+    caminho = d.get('poster_path')
+    if not caminho:
+        return None
+    dados = _http_bytes('https://image.tmdb.org/t/p/w185' + caminho, timeout=30)
+    img = Image.open(io.BytesIO(dados)).convert('RGB')
+    img = img.resize((largura, max(1, round(img.height * largura / img.width))))
+    os.makedirs(pasta, exist_ok=True)
+    img.save(arq + '.tmp', format='PNG')
+    os.replace(arq + '.tmp', arq)
+    return arq
+
+
+def atualizar_posters_tmdb(nomes, chave, estado, cal, pasta, largura=110):
+    """Baixa o poster (TMDB) das series que ainda nao tem. Devolve (baixados, sem_pillow)."""
+    try:
+        import PIL  # noqa: F401
+    except ImportError:
+        return 0, True
+    novos = 0
+    for nome in nomes:
+        tid = ((estado or {}).get(nome.lower()) or {}).get('tmdb') or ((cal or {}).get(nome.lower()) or {}).get('tmdb')
+        if not tid or os.path.exists(os.path.join(pasta, f'tmdb_{int(tid)}_{largura}.png')):
+            continue
+        try:
+            if tmdb_poster(tid, chave, pasta, largura):
+                novos += 1
+        except (ErroExterno, OSError, ValueError):
+            continue
+    return novos, False
 
 
 def jf_detalhe_episodio(jf_ep):

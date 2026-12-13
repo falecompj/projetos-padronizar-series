@@ -516,10 +516,14 @@ def todas_series(pasta, eps):
 
 
 def ler_ignoradas(pasta):
-    """Series (minusculas) com status diferente de 'acompanhando' (pausada, abandonada, finalizada)."""
+    """Series (minusculas) que ficam fora da busca de legendas: status diferente de 'acompanhando' (pausada, abandonada,
+    finalizada) e as vistas por streaming (nao tem arquivo para legendar)."""
     try:
         garantir_config(pasta)
-        return {k for k, r in pdb.ler_series_info(banco(pasta)).items() if r['status'] != 'acompanhando'}
+        db = banco(pasta)
+        fora = {k for k, r in pdb.ler_series_info(db).items() if r['status'] != 'acompanhando'}
+        fora |= {x.strip().lower() for x in (pdb.ler_dict(db, 'config').get('series_streaming') or '').split('|') if x.strip()}
+        return fora
     except Exception:
         return set()
 
@@ -650,11 +654,15 @@ class App(tk.Tk if tk else object):
         self.aplicar_icone()
         self.bind_all('<Control-w>', self._fechar_janela)
         self.bind_all('<Control-W>', self._fechar_janela)
+        self.bind_all('<Control-f>', self.abrir_busca)
+        self.bind_all('<Control-F>', self.abrir_busca)
         self.geometry('980x680')
         self.minsize(760, 520)
 
         self.abas = ttk.Notebook(self)
         self.abas.pack(fill='both', expand=True)
+        self.btn_busca = ttk.Button(self, text='Buscar serie (Ctrl+F)', command=self.abrir_busca)
+        self.btn_busca.place(relx=1.0, x=-10, y=1, anchor='ne')
         aba = ttk.Frame(self.abas)
         self.abas.add(aba, text='Padronizar')
 
@@ -761,6 +769,104 @@ class App(tk.Tk if tk else object):
         except Exception:
             registrar_erro(self.pasta, 'batimento', traceback.format_exc())
         self.after(60000, self._batimento)
+
+    def abrir_busca(self, _evento=None):
+        """Busca global (Ctrl+F, de qualquer aba ou janela): digite parte do nome; Enter/duplo clique abre a serie na aba Series."""
+        atual = getattr(self, '_janela_busca', None)
+        try:
+            if atual is not None and atual.winfo_exists():
+                atual.deiconify()
+                atual.lift()
+                atual.focus_force()
+                return 'break'
+        except tk.TclError:
+            pass
+        try:
+            garantir_config(self.pasta)
+            db = banco(self.pasta)
+            with pdb.conexao(db) as c:
+                grupos = [(r['chave'], r['serie'], r['valor']) for r in c.execute(
+                    'SELECT chave, serie, valor FROM grupos WHERE ativo = 1 ORDER BY serie COLLATE NOCASE')]
+            ultimos, info = pdb.ler_dict(db, 'ultimos_vistos'), pdb.ler_series_info(db)
+            streaming = {x.strip().lower() for x in (pdb.ler_dict(db, 'config').get('series_streaming') or '').split('|') if x.strip()}
+        except Exception as e:
+            messagebox.showerror('Buscar serie', f'Nao consegui ler as series: {e}')
+            return 'break'
+        base = [(k, n, g, (ultimos.get(k) or '-'), k in streaming, (info.get(k) or {}).get('status') or 'acompanhando')
+                for k, n, g in grupos]
+        win = tk.Toplevel(self)
+        self._janela_busca = win
+        win.title('Buscar serie')
+        win.transient(self)
+        padronizar_painel._posicionar(win, 640, 480)
+        try:
+            ico = os.path.join(getattr(sys, '_MEIPASS', os.path.dirname(os.path.abspath(__file__))), 'icone.ico')
+            if os.path.exists(ico):
+                win.iconbitmap(ico)
+        except tk.TclError:
+            pass
+        topo = ttk.Frame(win, padding=(10, 10, 10, 4))
+        topo.pack(fill='x')
+        ttk.Label(topo, text='Nome da serie:').pack(side='left')
+        var = tk.StringVar()
+        ent = ttk.Entry(topo, textvariable=var, width=40)
+        ent.pack(side='left', padx=6, fill='x', expand=True)
+        quadro = ttk.Frame(win, padding=(10, 0))
+        quadro.pack(fill='both', expand=True)
+        lista = tk.Listbox(quadro, font=('Segoe UI', 10), exportselection=False, activestyle='dotbox')
+        sb = ttk.Scrollbar(quadro, orient='vertical', command=lista.yview)
+        lista.configure(yscrollcommand=sb.set)
+        lista.pack(side='left', fill='both', expand=True)
+        sb.pack(side='right', fill='y')
+        var_n = tk.StringVar()
+        ttk.Label(win, textvariable=var_n, padding=(10, 4)).pack(anchor='w')
+        achados = []
+
+        def filtrar(*_):
+            alvo = re.sub(r'\W+', '', var.get().lower())
+            achados.clear()
+            lista.delete(0, 'end')
+            for k, n, g, v, st, stt in base:
+                if alvo in re.sub(r'\W+', '', n.lower()):
+                    achados.append(k)
+                    extra = ('  |  streaming' if st else '') + ('' if stt == 'acompanhando' else f'  |  {stt}')
+                    lista.insert('end', f'{n}   [{g}]   visto {v}{extra}')
+            if achados:
+                lista.selection_set(0)
+            var_n.set(f'{len(achados)} serie(s).  Enter ou duplo clique abre na aba Series.')
+
+        def abrir(_e=None):
+            s = lista.curselection()
+            if not s:
+                return
+            chave = achados[s[0]]
+            win.destroy()
+            self.abas.select(self.aba_series)
+            self.aba_series.recarregar()
+            self.aba_series.localizar(chave)
+
+        def mover(d):
+            s = lista.curselection()
+            i = max(0, min(len(achados) - 1, (s[0] if s else -1) + d))
+            lista.selection_clear(0, 'end')
+            lista.selection_set(i)
+            lista.see(i)
+            return 'break'
+
+        var.trace_add('write', filtrar)
+        ent.bind('<Return>', abrir)
+        ent.bind('<Down>', lambda e: mover(1))
+        ent.bind('<Up>', lambda e: mover(-1))
+        ent.bind('<Escape>', lambda e: win.destroy())
+        lista.bind('<Double-1>', abrir)
+        lista.bind('<Return>', abrir)
+        botoes = ttk.Frame(win, padding=10)
+        botoes.pack(fill='x')
+        ttk.Button(botoes, text='Abrir na aba Series', command=abrir).pack(side='left')
+        ttk.Button(botoes, text='Fechar', command=win.destroy).pack(side='left', padx=6)
+        filtrar()
+        ent.focus_set()
+        return 'break'
 
     def _fechar_janela(self, evento):
         """Ctrl+W fecha a janela em foco (dialogo, lista de links etc.); na janela principal, fecha o programa."""
