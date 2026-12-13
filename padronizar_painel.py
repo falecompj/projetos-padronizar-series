@@ -303,7 +303,7 @@ class AbaSeries(_Base):
 
         quadro = ttk.Frame(self, padding=(10, 6))
         quadro.pack(fill='both', expand=True)
-        self.arv = _tabela(quadro, [('serie', 'Serie', 190), ('grupo', 'Grupo', 85), ('status', 'Status', 90),
+        self.arv = _tabela(quadro, [('serie', 'Serie', 190), ('cat', 'Categoria', 110), ('grupo', 'Grupo', 85), ('status', 'Status', 90),
                                     ('visto', 'Ultimo visto', 85), ('prox', 'Proximo a ver', 90), ('fila', 'Na fila', 50),
                                     ('falta', 'Faltando', 130), ('lanca', 'Proximo lancamento', 180), ('onde', 'Onde assistir', 230), ('alerta', 'Alerta', 300)], 14)
         self.arv.bind('<<TreeviewSelect>>', self.selecionar)
@@ -647,7 +647,7 @@ class AbaSeries(_Base):
             v, p = r['visto'], r['proximo']
             falta = ', '.join(ext.se_txt(t, e) for t, e in r['faltando'][:4]) + (' ...' if len(r['faltando']) > 4 else '')
             self.arv.insert('', 'end', iid=iid, tags=(r['tag'],) if r['tag'] else (), values=(
-                r['serie'], r['grupo'], r['status'], ext.se_txt(v['s'], v['e']) if v else '-',
+                r['serie'], r['categoria'].split(' /')[0], r['grupo'], r['status'], ext.se_txt(v['s'], v['e']) if v else '-',
                 ext.se_txt(p['temporada'], p['episodio']) if p else '-', r['na_fila'], falta, r['lanca'],
                 ext.provedores_curtos((stream.get(r['serie'].lower()) or {}).get('provedores') or ''), r['alerta']))
         self.ajustar()
@@ -655,7 +655,8 @@ class AbaSeries(_Base):
         self.desenhar_cartoes()
         novos = sum(1 for r in self.linhas if r['tag'] == 'novo')
         vazios = sum(1 for r in self.linhas if r['tag'] == 'vazio')
-        self.var_alertas.set(f'{novos} serie(s) com episodio novo  |  {vazios} sem episodio na fila')
+        cats = {c: sum(1 for r in self.linhas if r['categoria'] == c) for c in ext.CATEGORIAS}
+        self.var_alertas.set('  |  '.join(f"{c.split(' /')[0]}: {n}" for c, n in cats.items()))
         self.app.definir_alertas(novos)
         self.var_msg.set(f'{len(self.linhas)} serie(s).  Calendario: ' + self._quando_calendario(cal) +
                          f'.  Atualizado as {datetime.now():%H:%M:%S}.')
@@ -676,7 +677,7 @@ class AbaSeries(_Base):
         sb.pack(side='right', fill='y')
         self.grade = ttk.Frame(self.tela_cartoes)
         self._id_grade = self.tela_cartoes.create_window(0, 0, window=self.grade, anchor='nw')
-        self.cartoes, self.colunas_cartoes, self._depois = {}, 0, None
+        self.cartoes, self.colunas_cartoes, self._depois, self.cabecalhos = {}, 0, None, {}
         self.stream = {}
         self.tela_cartoes.bind('<Configure>', lambda e: self._agendar_layout())
         self.grade.bind('<Configure>', lambda e: self.tela_cartoes.configure(scrollregion=self.tela_cartoes.bbox('all')))
@@ -711,8 +712,18 @@ class AbaSeries(_Base):
         self.colunas_cartoes = n
         for c in range(n):
             self.grade.columnconfigure(c, weight=1, uniform='cartao')
-        for i, iid in enumerate(self.cartoes):
-            self.cartoes[iid].grid(row=i // n, column=i % n, sticky='nsew', padx=5, pady=5)
+        linha_, col, atual = 0, 0, None
+        for iid in self.cartoes:                      # uma faixa de titulo por categoria (Para assistir, Em dia, ...)
+            cat = self.por_iid[iid]['categoria']
+            if cat != atual:
+                if col:
+                    linha_, col = linha_ + 1, 0
+                self.cabecalhos[cat].grid(row=linha_, column=0, columnspan=n, sticky='ew', padx=5, pady=(12, 2))
+                linha_, atual = linha_ + 1, cat
+            self.cartoes[iid].grid(row=linha_, column=col, sticky='nsew', padx=5, pady=5)
+            col += 1
+            if col == n:
+                linha_, col = linha_ + 1, 0
 
     def _poster_serie(self, serie):
         try:
@@ -723,8 +734,15 @@ class AbaSeries(_Base):
     def desenhar_cartoes(self):
         for w in self.grade.winfo_children():
             w.destroy()
-        self.cartoes, self.colunas_cartoes = {}, 0
+        self.cartoes, self.colunas_cartoes, self.cabecalhos = {}, 0, {}
         escolhido = self.var_nome.get()
+        for cat in ext.CATEGORIAS:
+            qtd = sum(1 for r in self.linhas if r['categoria'] == cat)
+            if qtd:
+                f = ttk.Frame(self.grade)
+                ttk.Label(f, text=f'{cat}  ({qtd})', font=('Segoe UI', 12, 'bold')).pack(side='left')
+                ttk.Separator(f, orient='horizontal').pack(side='left', fill='x', expand=True, padx=(10, 0))
+                self.cabecalhos[cat] = f
         for i, r in enumerate(self.linhas):
             iid = f's{i}'
             cor = {'novo': LARANJA, 'vazio': AZUL, 'inativa': CINZA}.get(r['tag'], None)

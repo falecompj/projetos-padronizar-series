@@ -903,6 +903,10 @@ def faltantes(lst, vt):
 ENCERRADA = ('ended', 'canceled', 'cancelled')
 
 
+CAT_ASSISTIR, CAT_EM_DIA, CAT_ENCERRADAS, CAT_PAUSADAS = 'Para assistir', 'Em dia', 'Encerradas', 'Pausadas / abandonadas / finalizadas'
+CATEGORIAS = (CAT_ASSISTIR, CAT_EM_DIA, CAT_ENCERRADAS, CAT_PAUSADAS)
+
+
 def montar_painel(series, eps, info, cal, ultimos, hoje=None, ativas=(), streaming=()):
     """Uma linha por serie. series = {chave: (nome, grupo)}; eps = listar_biblioteca; info = series_info;
     cal = calendario; ultimos = ler_ultimos_vistos. Cada linha: dict com
@@ -954,11 +958,19 @@ def montar_painel(series, eps, info, cal, ultimos, hoje=None, ativas=(), streami
                 alerta, tag = 'SEM EPISODIO NA FILA', 'vazio'
         elif faltando:
             alerta = 'faltam episodios (veja a aba Qualidade)'
+        if status != 'acompanhando':
+            categoria = CAT_PAUSADAS
+        elif novo or a_ver:
+            categoria = CAT_ASSISTIR                          # episodio novo que saiu (streaming ou a baixar) ou ja pronto na pasta
+        elif encerrada:
+            categoria = CAT_ENCERRADAS
+        else:
+            categoria = CAT_EM_DIA
         linhas.append({'chave': k, 'serie': nome, 'grupo': grupo, 'status': status, 'nota': meta.get('nota'),
                        'obs': meta.get('obs') or '', 'na_fila': len(lst), 'visto': v, 'proximo': prox,
-                       'faltando': faltando, 'lanca': lanca, 'alerta': alerta, 'tag': tag})
+                       'faltando': faltando, 'lanca': lanca, 'alerta': alerta, 'tag': tag, 'categoria': categoria})
     rank = {'novo': 0, 'vazio': 1, '': 2, 'inativa': 3}
-    return sorted(linhas, key=lambda r: (rank.get(r['tag'], 2), r['serie'].lower()))
+    return sorted(linhas, key=lambda r: (CATEGORIAS.index(r['categoria']), rank.get(r['tag'], 2), r['serie'].lower()))
 
 
 def proximo_streaming(vt, c, contagem=None, hoje=None):
