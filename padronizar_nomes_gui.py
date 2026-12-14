@@ -583,6 +583,39 @@ def enviar_para_lixeira(caminho):
     return r == 0 and not op.fAnyOperationsAborted and not os.path.exists(caminho)
 
 
+EXT_VIDEO = {'.mkv', '.mp4', '.avi', '.m4v', '.mov', '.wmv', '.flv', '.webm', '.ts', '.m2ts', '.mpg', '.mpeg'}
+
+
+def pasta_tem_video(d):
+    """True se ainda existe algum video (episodio) na pasta ou em subpastas."""
+    for _raiz, _subs, arqs in os.walk(d):
+        if any(os.path.splitext(a)[1].lower() in EXT_VIDEO for a in arqs):
+            return True
+    return False
+
+
+def apagar_pasta_serie(d, lixeira=True):
+    """Apaga a pasta da serie quando nao sobrou NENHUM video nela (o ultimo episodio foi assistido): leva tudo o que restar
+    (imagens, .nfo, legendas soltas, qualquer arquivo) para a Lixeira, como os episodios. Se ainda houver um video, a pasta fica.
+    Devolve True se a pasta saiu."""
+    if not os.path.isdir(d):
+        return False
+    try:
+        os.rmdir(d)
+        return True
+    except OSError:
+        pass
+    if pasta_tem_video(d):
+        return False
+    try:
+        if lixeira:
+            return enviar_para_lixeira(d)
+        shutil.rmtree(d)
+        return True
+    except OSError:
+        return False
+
+
 def remover_episodio(pasta, ep, lixeira=True, data=None):
     """Remove o video e as legendas do episodio (Lixeira ou exclusao definitiva), grava na tabela assistidas
     (com `data`, se o Jellyfin disse quando foi visto; senao, agora) e apaga a pasta da serie se ficar vazia.
@@ -605,13 +638,10 @@ def remover_episodio(pasta, ep, lixeira=True, data=None):
                                      [(os.path.relpath(c, pasta), 'Lixeira' if lixeira else 'Excluido') for c in removidos], data)
         except Exception:
             pass
-        for c in removidos:                        # pasta da serie vazia some (a do grupo fica)
+        for c in removidos:                        # pasta da serie sem nenhum video (so sobras: imagens, .nfo...) some (a do grupo fica)
             d = os.path.dirname(c)
             if os.path.normcase(os.path.dirname(d)) == os.path.normcase(os.path.join(pasta, ep['grupo'])):
-                try:
-                    os.rmdir(d)
-                except OSError:
-                    pass
+                apagar_pasta_serie(d, lixeira)
     return removidos, erros
 
 

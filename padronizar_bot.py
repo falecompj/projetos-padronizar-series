@@ -20,6 +20,9 @@ import padronizar_avisos as av
 import padronizar_db as pdb
 import padronizar_extras as ext
 
+VERSAO = '2026.12.14-botoes'
+_AVISOU = False
+
 AJUDA = (
     'Controle de series - comandos:\n'
     '/menu - menu com botoes (tambem: mande so o nome da serie para procurar)\n/assistir - o que ha para assistir agora\n'
@@ -622,9 +625,12 @@ def atender(L, pasta, envs, log=None, agora=None):
         return 0, False
     db = L.banco(pasta)
     try:
-        if not pdb.meta_ler(db, 'bot_menu_v2'):
-            av._tg(tg['token'], 'setMyCommands', commands=[{'command': c, 'description': d} for c, d in MENU])
-            av._tg(tg['token'], 'setChatMenuButton', menu_button={'type': 'commands'})
+        if not pdb.meta_ler(db, 'bot_menu_v2'):                 # lista de comandos do Telegram: se falhar, nao trava o bot
+            try:
+                av._tg(tg['token'], 'setMyCommands', commands=[{'command': c, 'description': d} for c, d in MENU])
+                av._tg(tg['token'], 'setChatMenuButton', menu_button={'type': 'commands'})
+            except ext.ErroExterno as e:
+                log(f'Bot: nao consegui registrar o menu de comandos ({e}); sigo sem ele.')
             pdb.meta_gravar(db, 'bot_menu_v2', '1')
         corpo = {'timeout': 0, 'limit': 20, 'allowed_updates': ['message', 'callback_query']}
         off = pdb.meta_ler(db, 'bot_offset')
@@ -635,6 +641,10 @@ def atender(L, pasta, envs, log=None, agora=None):
         if '409' not in str(e):                                 # 409 = outro programa esta lendo o bot agora: tudo bem
             log(f'Bot: {e}')
         return 0, False
+    global _AVISOU
+    if not _AVISOU:
+        _AVISOU = True
+        log(f'Bot: atendendo comandos e botoes (versao {VERSAO}).')
     n, mudou = 0, False
     agora = agora or time.time()
     for u in ups:

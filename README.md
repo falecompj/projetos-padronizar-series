@@ -169,8 +169,8 @@ Séries com status diferente de "acompanhando" não entram na busca. O último v
 
 - Pasta: `padronizar-series`
 - Repositorio: falecompj/projetos-padronizar-series
-- Arquivos versionados: 196
-- Por tipo: .bak (169), .py (15), .ps1 (4), .ico (2), .spec (2), .example (1), .gitignore (1), .md (1)
+- Arquivos versionados: 199
+- Por tipo: .bak (172), .py (15), .ps1 (4), .ico (2), .spec (2), .example (1), .gitignore (1), .md (1)
 
 ### Variaveis de ambiente (.env - apenas os nomes)
 
@@ -221,7 +221,7 @@ Séries com status diferente de "acompanhando" não entram na busca. O último v
 
 ### Subpastas
 
-- `backups/` (173 arquivo(s))
+- `backups/` (176 arquivo(s))
 <!-- AUTO:FIM -->
 
 ## Jellyfin na aba "Para assistir"
@@ -285,6 +285,7 @@ Opcoes na aba **Avisos**; chaves e caminhos ficam no `.env` (modelo em `.env.exa
   se nao achar, o botao *Procurar no TMDB e adicionar* lista os resultados e pergunta o grupo (Eu / Eu e Esposa, com ou sem streaming).
   Marcar = ter visto tudo ate o episodio (mesma regra de "Marcar visto (streaming)"), entra nas estatisticas como `(streaming)`.
   Comandos que gravam e chegam com mais de 6 h (programa desligado) sao ignorados.
+- **Pasta da serie some sozinha** quando o ultimo episodio dela e marcado como assistido: se nao sobrou nenhum video na pasta, ela inteira (imagens, .nfo, legendas soltas, qualquer arquivo) vai para a Lixeira. Se ainda houver um video, a pasta fica.
 - **Resumo semanal** (Telegram e/ou e-mail): dia e hora a escolher; ao ligar nao envia na hora.
 - **Backup automatico** do banco, 1 por dia, em `BACKUP_PASTA` (ex.: Meu Drive), mantendo as N mais novas.
 - **Painel e calendario**: `painel.html` (abre bem no celular) e `estreias.ics` (Google Agenda > Importar). Tambem em Series > *Exportar calendario (.ics)*.
