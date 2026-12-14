@@ -14,6 +14,7 @@ Somente biblioteca padrao (tkinter, sqlite3).
 """
 import os
 import re
+import unicodedata
 import shutil
 import sys
 import queue
@@ -496,7 +497,23 @@ def ler_ultimos_vistos(pasta, eps):
     for k, (nome, t, ep) in primeiros.items():
         if k not in res and ep > 1:
             res[k] = {'nome': nome, 's': t, 'e': ep - 1, 'origem': 'estimado'}
+    # grafias diferentes da mesma serie ("Chicago P.D." / "Chicago Pd"): todas passam a valer o maior ultimo visto
+    grupos = {}
+    for k, v in res.items():
+        grupos.setdefault(chave_nome(k), []).append(k)
+    for ks in grupos.values():
+        if len(ks) > 1:
+            melhor = max((res[k] for k in ks), key=lambda v: (v['s'], v['e'], v['origem'] != 'estimado'))
+            for k in ks:
+                if (res[k]['s'], res[k]['e']) < (melhor['s'], melhor['e']):
+                    res[k] = dict(res[k], s=melhor['s'], e=melhor['e'], origem=melhor['origem'])
     return res
+
+
+def chave_nome(nome):
+    """Nome sem acento, pontuacao nem espacos: 'Chicago P.D.' = 'Chicago Pd' (o ano continua diferenciando series)."""
+    t = unicodedata.normalize('NFKD', nome or '').encode('ascii', 'ignore').decode().lower()
+    return re.sub(r'[^a-z0-9]+', '', t)       # o ano fica: 'Robin Hood' e 'Robin Hood (2025)' sao series diferentes
 
 
 def garantir_ultimos_vistos(pasta, nomes):
