@@ -169,8 +169,8 @@ Séries com status diferente de "acompanhando" não entram na busca. O último v
 
 - Pasta: `padronizar-series`
 - Repositorio: falecompj/projetos-padronizar-series
-- Arquivos versionados: 202
-- Por tipo: .bak (175), .py (15), .ps1 (4), .ico (2), .spec (2), .example (1), .gitignore (1), .md (1)
+- Arquivos versionados: 203
+- Por tipo: .bak (175), .py (15), .ps1 (5), .ico (2), .spec (2), .example (1), .gitignore (1), .md (1)
 
 ### Variaveis de ambiente (.env - apenas os nomes)
 
@@ -217,6 +217,7 @@ Séries com status diferente de "acompanhando" não entram na busca. O último v
 - `padronizar_trakt.py`
 - `padronizar_ui.py`
 - `PadronizarSeries.spec`
+- `reiniciar_controle_series.ps1`
 - `requirements.txt`
 
 ### Subpastas
