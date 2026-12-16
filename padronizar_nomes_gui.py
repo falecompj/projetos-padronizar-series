@@ -64,7 +64,7 @@ try:
 except ImportError:  # permite importar a logica sem interface (testes)
     tk = None
 
-VERSAO = '2026.12.05-d (Controle de series: painel, calendario, Jellyfin, legendas Legendas.net/SubDL, busca de legenda)'   # aparece no titulo da janela: confira para saber o que esta rodando
+VERSAO = '2026.12.15-e (Controle de series: painel, calendario, Jellyfin, legendas Legendas.net/SubDL, busca de legenda)'   # aparece no titulo da janela: confira para saber o que esta rodando
 EXTENSOES = {'.mkv', '.mp4', '.avi', '.srt', '.ass', '.sub', '.idx'}
 MINUSCULAS = {'a', 'an', 'and', 'as', 'at', 'but', 'by', 'de', 'do', 'da', 'das', 'dos', 'e',
               'for', 'in', 'of', 'on', 'or', 'the', 'to', 'with'}

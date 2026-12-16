@@ -1191,8 +1191,9 @@ def estatisticas(assistidos, hoje=None, meses=12):
     por_mes, por_chave, nomes = Counter(), Counter(), {}
     n30, n_mes = 0, 0
     for serie, _t, _e, dt in assistidos:
-        por_chave[serie.lower()] += 1                         # "NCIS New York" e "Ncis New York" = mesma serie
-        nomes[serie.lower()] = min(nomes.get(serie.lower(), serie), serie)
+        k = re.sub(r'[^a-z0-9]+', '', unicodedata.normalize('NFKD', serie or '').encode('ascii', 'ignore').decode().lower()) or serie.lower()
+        por_chave[k] += 1                                     # "NCIS New York", "Ncis New York", "Chicago P.D." e "Chicago Pd" = mesma serie
+        nomes[k] = min(nomes.get(k, serie), serie)
         d = _data(dt)
         if not d:
             continue
