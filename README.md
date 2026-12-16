@@ -281,8 +281,7 @@ Opcoes na aba **Avisos**; chaves e caminhos ficam no `.env` (modelo em `.env.exa
   rodando so a cada 15 min (tarefa agendada simples), o bot responde nesse ritmo. Desligar: `TELEGRAM_COMANDOS=nao` no `.env`.
   `/assistir`, `/serie nome`, `/visto nome` (proximo episodio) ou `/visto nome S02E05`, `/ate nome S02E05` (se for anterior, volta a marcacao),
   `/temporada nome 2`, `/desfazer` (desfaz a ultima marcacao), `/semana`, `/stats`, `/add nome` ou `/add <id ou link do TMDB> [esposa] [streaming] [visto]`,
-  `/ajuda`. **Botoes e menu**: `/menu` (ou `/start`, que tambem ativa o teclado fixo Assistir/Semana/Estatisticas/Buscar serie/Adicionar serie/Desfazer/Menu)
-  mostra botoes; em `/assistir` cada serie e um botao (ficha > *Marcar SxxEyy como visto*, *Abrir no TMDB*); mandar so o nome da serie procura nas suas;
+  `/ajuda`. **Botoes e menu**: `/menu` (ou `/start`) mostra botoes sob a mensagem (nao ha teclado fixo); em `/assistir` cada serie e um botao (ficha > *Marcar SxxEyy como visto*, *Abrir no TMDB*); mandar so o nome da serie procura nas suas;
   se nao achar, o botao *Procurar no TMDB e adicionar* lista os resultados e pergunta o grupo (Eu / Eu e Esposa, com ou sem streaming).
   Marcar = ter visto tudo ate o episodio (mesma regra de "Marcar visto (streaming)"), entra nas estatisticas como `(streaming)`.
   Comandos que gravam e chegam com mais de 6 h (programa desligado) sao ignorados.

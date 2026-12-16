@@ -112,11 +112,7 @@ MENU_RODAPE = [('Menu', 'm:m')]
 MENU_INLINE = _mk([('Assistir agora', 'm:a'), ('Lancamentos da semana', 'm:s')],
                   [('Estatisticas', 'm:t'), ('Desfazer ultima marcacao', 'm:d')],
                   [('Buscar serie', 'm:b'), ('Adicionar serie', 'm:n')])
-TECLADO_FIXO = {'keyboard': [[{'text': 'Assistir'}, {'text': 'Semana'}], [{'text': 'Estatisticas'}, {'text': 'Buscar serie'}],
-                             [{'text': 'Adicionar serie'}, {'text': 'Desfazer'}], [{'text': 'Menu'}]],
-                'resize_keyboard': True, 'is_persistent': True}
-ROTULOS = {'assistir': '/assistir', 'semana': '/semana', 'estatisticas': '/stats', 'desfazer': '/desfazer', 'menu': '/menu',
-           'buscar serie': '/buscar', 'adicionar serie': '/adicionar'}
+SEM_TECLADO = {'remove_keyboard': True}      # tira o teclado fixo (Assistir/Semana/...) que versoes anteriores colocavam no chat
 
 
 def achar(nome, series):
@@ -505,7 +501,6 @@ def _escolha_grupo(ctx, tid):
 def processar_ex(L, pasta, envs, texto, antigo=False):
     """Trata UMA mensagem. Devolve ([(texto, botoes)], mudou_algo). antigo=True: mensagem velha, nao grava nada."""
     t = (texto or '').strip()
-    t = ROTULOS.get(t.lower(), t)                                # botoes do teclado fixo
     if not t:
         return [('Nao entendi. Toque em Menu.', MENU_INLINE)], False
     if not t.startswith('/'):                                    # texto livre = procurar a serie
@@ -518,7 +513,7 @@ def processar_ex(L, pasta, envs, texto, antigo=False):
     cmd = {'help': 'ajuda', 'proximos': 'assistir', 's': 'serie', 'v': 'visto', 'estatisticas': 'stats',
            'lancamentos': 'semana', 'undo': 'desfazer', 'adicionar': 'add'}.get(cmd, cmd)
     if cmd == 'start':
-        return [('Atalhos ativados no teclado.', TECLADO_FIXO), (AJUDA, MENU_INLINE)], False
+        return [('Use os botoes abaixo ou /ajuda.', SEM_TECLADO), (AJUDA, MENU_INLINE)], False
     if cmd == 'ajuda':
         return [(AJUDA, MENU_INLINE)], False
     if cmd == 'menu':
@@ -632,6 +627,13 @@ def atender(L, pasta, envs, log=None, agora=None):
             except ext.ErroExterno as e:
                 log(f'Bot: nao consegui registrar o menu de comandos ({e}); sigo sem ele.')
             pdb.meta_gravar(db, 'bot_menu_v2', '1')
+        if not pdb.meta_ler(db, 'bot_sem_teclado_v1'):          # uma vez: remove o teclado fixo que ficou no chat
+            for chat in tg['chats']:
+                try:
+                    av._tg(tg['token'], 'sendMessage', chat_id=chat, text='Teclado fixo removido. Use /menu para os botoes.', reply_markup=SEM_TECLADO)
+                except ext.ErroExterno as e:
+                    log(f'Bot: nao consegui remover o teclado fixo ({e}).')
+            pdb.meta_gravar(db, 'bot_sem_teclado_v1', '1')
         corpo = {'timeout': 0, 'limit': 20, 'allowed_updates': ['message', 'callback_query']}
         off = pdb.meta_ler(db, 'bot_offset')
         if off:
