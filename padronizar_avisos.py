@@ -18,9 +18,14 @@ As opcoes (ligar/desligar, dia do resumo...) ficam no banco, na aba Manutencao >
 import html
 import json
 import os
+import http.client
 import re
 import smtplib
+import socket
 import ssl
+import time
+import urllib.error
+import urllib.request
 from datetime import date, datetime, timedelta
 from email.message import EmailMessage
 
@@ -61,13 +66,79 @@ def telegram_cfg(envs):
     return {'token': token, 'chats': chats} if token and chats else None
 
 
+class _Conexao4(http.client.HTTPSConnection):
+    """HTTPS que tenta IPv4 primeiro e limita a conexao + negociacao TLS a 8 s (depois vale o tempo normal da chamada).
+    Evita o erro 'The handshake operation timed out' esperar 30 s: falha rapido e a proxima rota/tentativa assume."""
+
+    def connect(self):
+        if getattr(self, '_tunnel_host', None):                       # via proxy: comportamento normal
+            return super().connect()
+        espera = self.timeout if isinstance(self.timeout, (int, float)) else 30
+        try:
+            destino = socket.getaddrinfo(self.host, self.port, socket.AF_INET, socket.SOCK_STREAM)[0][4]
+        except OSError:
+            return super().connect()
+        sock = socket.create_connection(destino, 8)
+        try:
+            self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
+        except BaseException:
+            sock.close()
+            raise
+        self.sock.settimeout(espera)
+
+
+class _Https4(urllib.request.HTTPSHandler):
+    def https_open(self, req):
+        return self.do_open(_Conexao4, req, context=self._context)
+
+
+_TG_PROXY = ['']          # TELEGRAM_PROXY do .env (so se a rede exigir proxy)
+_TG_PREF = [0]            # rota que funcionou da ultima vez
+
+
+def definir_proxy(proxy):
+    _TG_PROXY[0] = (proxy or '').strip()
+
+
+def _rotas():
+    """Ordem: proxy do .env (se houver), padrao do Windows (inclui o proxy do sistema), conexao direta sem proxy."""
+    r = []
+    if _TG_PROXY[0]:
+        r.append(urllib.request.build_opener(urllib.request.ProxyHandler({'http': _TG_PROXY[0], 'https': _TG_PROXY[0]}), _Https4()))
+    r.append(urllib.request.build_opener(_Https4()))
+    r.append(urllib.request.build_opener(urllib.request.ProxyHandler({}), _Https4()))
+    return r
+
+
 def _tg(token, metodo, **corpo):
-    """Chama a API do bot. O erro NUNCA mostra o token (ele faz parte do endereco)."""
+    """Chama a API do bot, tentando outras rotas se a conexao falhar (2 rodadas). O erro NUNCA mostra o token."""
     url = f'https://api.telegram.org/bot{token}/{metodo}'
-    try:
-        r = ext._http_json(url, {'Content-Type': 'application/json'}, 'POST', json.dumps(corpo).encode('utf-8'), timeout=30)
-    except ErroExterno as e:
-        raise ErroExterno(str(e).replace(token, '***'))
+    dados = json.dumps(corpo).encode('utf-8')
+    rotas = _rotas()
+    ordem = [min(_TG_PREF[0], len(rotas) - 1)] + [i for i in range(len(rotas)) if i != min(_TG_PREF[0], len(rotas) - 1)]
+    erro, r = '', None
+    for rodada in range(2):
+        for i in ordem:
+            req = urllib.request.Request(url, data=dados, method='POST',
+                                         headers={'Content-Type': 'application/json', 'Accept': 'application/json', 'User-Agent': ext.USER_AGENT})
+            try:
+                with rotas[i].open(req, timeout=30) as resp:
+                    bruto = resp.read()
+                _TG_PREF[0] = i
+                r = json.loads(bruto) if bruto else None
+                break
+            except urllib.error.HTTPError as e:                       # o Telegram respondeu: trocar de rota nao adianta
+                raise ErroExterno(f'HTTP {e.code} em {metodo}')
+            except ValueError:
+                raise ErroExterno('resposta que nao e JSON (endereco errado?)')
+            except Exception as e:                                    # sem conexao / handshake lento: proxima rota
+                erro = str(getattr(e, 'reason', e)).replace(token, '***')
+        else:
+            time.sleep(1)
+            continue
+        break
+    else:
+        raise ErroExterno('sem conexao: ' + erro)
     if not (r or {}).get('ok'):
         raise ErroExterno('Telegram recusou: ' + str((r or {}).get('description', 'resposta inesperada')).replace(token, '***'))
     return r.get('result')

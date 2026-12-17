@@ -662,6 +662,7 @@ def atender(L, pasta, envs, log=None, agora=None, espera=0):
     if not tg or not av._sim(ext.pega_env(envs, 'TELEGRAM_COMANDOS'), True):
         return 0, False
     db = L.banco(pasta)
+    av.definir_proxy(ext.pega_env(envs, 'TELEGRAM_PROXY'))
     try:
         if not pdb.meta_ler(db, 'bot_menu_v2'):                 # lista de comandos do Telegram: se falhar, nao trava o bot
             try:

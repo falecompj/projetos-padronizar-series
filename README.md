@@ -169,8 +169,8 @@ Séries com status diferente de "acompanhando" não entram na busca. O último v
 
 - Pasta: `padronizar-series`
 - Repositorio: falecompj/projetos-padronizar-series
-- Arquivos versionados: 215
-- Por tipo: .bak (186), .py (15), .ps1 (6), .ico (2), .spec (2), .example (1), .gitignore (1), .md (1)
+- Arquivos versionados: 217
+- Por tipo: .bak (188), .py (15), .ps1 (6), .ico (2), .spec (2), .example (1), .gitignore (1), .md (1)
 
 ### Variaveis de ambiente (.env - apenas os nomes)
 
@@ -184,6 +184,7 @@ Séries com status diferente de "acompanhando" não entram na busca. O último v
 - `TELEGRAM_BOT_TOKEN`
 - `TELEGRAM_CHAT_ID`
 - `TELEGRAM_COMANDOS`
+- `TELEGRAM_PROXY`
 - `EMAIL_SMTP_HOST`
 - `EMAIL_SMTP_PORT`
 - `EMAIL_SEGURANCA`
@@ -223,7 +224,7 @@ Séries com status diferente de "acompanhando" não entram na busca. O último v
 
 ### Subpastas
 
-- `backups/` (190 arquivo(s))
+- `backups/` (192 arquivo(s))
 <!-- AUTO:FIM -->
 
 ## Jellyfin na aba "Para assistir"
