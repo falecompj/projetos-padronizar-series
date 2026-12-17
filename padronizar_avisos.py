@@ -252,11 +252,12 @@ def _quando(r, hoje):
     return 'hoje' if dias == 0 else 'amanha' if dias == 1 else d.strftime('%d/%m')
 
 
-def montar_avisos(linhas, enviados, tipos, hoje=None):
+def montar_avisos(linhas, enviados, tipos, hoje=None, streams=None):
     """Aviso novo = linha da lista de links cuja chave ainda nao foi enviada. tipos = {'pronto','saiu','estreia'} ligados.
     Devolve {'texto': str, 'chaves': [..], 'n': int} (texto vazio se nada novo)."""
     hoje = hoje or date.today()
-    pronto, saiu, estreia, chaves = [], [], [], []
+    streams = {x.lower() for x in (streams or ())}      # series de streaming: sem link de legenda e sem 'nao esta na pasta'
+    pronto, saiu, saiu_stream, estreia, chaves = [], [], [], [], []
     for r in linhas:
         k = r['serie'].lower()
         if r['tipo'] == ext.TIPO_ASSISTIR and 'pronto' in tipos:
@@ -267,7 +268,7 @@ def montar_avisos(linhas, enviados, tipos, hoje=None):
         elif r['tipo'] == ext.TIPO_ATRASADO and 'saiu' in tipos:
             chave = f"saiu|{k}|{r['t']}|{r['e']}"
             if chave not in enviados:
-                saiu.append(r)
+                (saiu_stream if k in streams else saiu).append(r)
                 chaves.append(chave)
         elif r['tipo'] == ext.TIPO_FUTURO and 'estreia' in tipos:
             d = _dbr(r.get('data'))
@@ -279,6 +280,8 @@ def montar_avisos(linhas, enviados, tipos, hoje=None):
     partes = []
     if estreia:
         partes.append('ESTREIA\n' + '\n'.join(f"- {r['serie']} {ext.se_txt(r['t'], r['e'])} ({_quando(r, hoje)})" for r in estreia))
+    if saiu_stream:
+        partes.append('SAIU NO STREAMING\n' + '\n'.join(f"- {r['serie']} {ext.se_txt(r['t'], r['e'])}" for r in saiu_stream))
     if saiu:
         partes.append('SAIU (ainda nao esta na pasta)\n' + '\n'.join(
             f"- {r['serie']} {ext.se_txt(r['t'], r['e'])}" + (f"\n  {r['url']}" if r['url'] else '') for r in saiu))
@@ -303,14 +306,15 @@ def rodar_avisos(banco, envs, linhas, hoje=None, enviar=None):
     enviar = enviar or (lambda t: telegram_enviar(tg, t))
     enviados = pdb.avisos_enviados(banco)
     tipos = tipos_ligados(cfg)
+    streams = {x.strip().lower() for x in (cfg.get('series_streaming') or '').split('|') if x.strip()}
     if not pdb.meta_ler(banco, 'avisos_baseline'):
-        base = montar_avisos(linhas, enviados, tipos & {'pronto', 'saiu'}, hoje)
+        base = montar_avisos(linhas, enviados, tipos & {'pronto', 'saiu'}, hoje, streams)
         pdb.marcar_avisos(banco, base['chaves'])
         pdb.meta_gravar(banco, 'avisos_baseline', pdb.agora())
         enviar(f"Controle de series: avisos ligados. Agora: {sum(1 for r in linhas if r['tipo'] == ext.TIPO_ASSISTIR)} para assistir, "
                f"{sum(1 for r in linhas if r['tipo'] == ext.TIPO_ATRASADO)} atrasado(s). De agora em diante so aviso o que for novo.")
         return f"Avisos: ligados; {base['n']} item(ns) que ja existiam foram marcados como conhecidos."
-    novo = montar_avisos(linhas, enviados, tipos, hoje)
+    novo = montar_avisos(linhas, enviados, tipos, hoje, streams)
     if not novo['n']:
         return ''
     pdb.marcar_avisos(banco, novo['chaves'])            # marca antes: se o envio falhar, desfaz abaixo (nao repete nem perde)
@@ -545,6 +549,72 @@ def levantar(L, pasta, hoje=None):
     return db, eps, linhas
 
 
+def avisar_legendas_saiu(banco, envs, linhas, streams, procurar, maximo=10, enviar=None):
+    """Aviso 'LEGENDA DISPONIVEL' (uma vez por episodio): episodio que ja saiu, ainda nao esta na pasta, e cuja legenda ja existe
+    no Legendas.net/SubDL. NAO vale para series de streaming. procurar(serie, t, e) -> nome da fonte ou None."""
+    cfg = pdb.ler_dict(banco, 'config')
+    tg = telegram_cfg(envs)
+    if not (_sim(cfg.get('telegram_avisos')) and _sim(cfg.get('aviso_legenda'), True) and tg):
+        return ''
+    streams = {x.lower() for x in (streams or ())}
+    enviados = pdb.avisos_enviados(banco)
+    novos, chaves, n = [], [], 0
+    for r in linhas:
+        if r['tipo'] != ext.TIPO_ATRASADO or r['serie'].lower() in streams:
+            continue
+        chave = f"legsaiu|{r['serie'].lower()}|{r['t']}|{r['e']}"
+        if chave in enviados:
+            continue
+        if n >= maximo:
+            break
+        n += 1
+        fonte = procurar(r['serie'], r['t'], r['e'])
+        if fonte:
+            novos.append((r, fonte))
+            chaves.append(chave)
+    if not novos:
+        return ''
+    pdb.marcar_avisos(banco, chaves)
+    texto = 'LEGENDA DISPONIVEL\n' + '\n'.join(f"- {r['serie']} {ext.se_txt(r['t'], r['e'])} ({f})" for r, f in novos)
+    try:
+        (enviar or (lambda t: telegram_enviar(tg, t)))(texto)
+    except ErroExterno:
+        with pdb.conexao(banco) as c:
+            c.executemany('DELETE FROM avisos WHERE chave = ?', [(k,) for k in chaves])
+        raise
+    return f'Avisos: {len(novos)} legenda(s) disponivel(is) avisada(s) pelo Telegram.'
+
+
+def _procurador_legendas(L, envs, banco):
+    """Devolve procurar(serie, t, e) -> 'Legendas.net'/'SubDL'/None, ou None se nao ha login nem chave no .env."""
+    cred = L.legendas_serie.credenciais(envs) if getattr(L, 'legendas_serie', None) else ('', '')
+    subdl = ext.subdl_cfg(envs)
+    usa_ln = bool(cred[0] and cred[1])
+    if not usa_ln and not subdl:
+        return None
+    est = {'cli': L.legendas_serie.Cliente(*cred) if usa_ln else None}
+    estado = pdb.ler_estado(banco)
+
+    def procurar(serie, t, e):
+        tid = (estado.get(serie.lower()) or {}).get('tmdb')
+        if est['cli']:
+            try:
+                tid = tid or est['cli'].achar_serie(serie)
+                if tid and est['cli'].legendas_do_episodio(tid, t, e):
+                    return 'Legendas.net'
+            except Exception as ex:                       # login recusado / sem rede: nao insiste nesta rodada
+                if '/login' in str(ex) or 'sem conexao' in str(ex):
+                    est['cli'] = None
+        if subdl:
+            try:
+                if ext.subdl_procurar(subdl, serie, tid, t, e):
+                    return 'SubDL'
+            except Exception:
+                pass
+        return None
+    return procurar
+
+
 def rotinas(L, pasta, envs, so=None):
     """Roda, cada uma isolada (uma falha nao derruba as outras): avisos, resumo semanal, backup, painel/.ics.
     so = conjunto opcional {'avisos','resumo','backup','arquivos'}. Devolve lista de textos para log/mensagem."""
@@ -562,6 +632,19 @@ def rotinas(L, pasta, envs, so=None):
             saida.append(f'{nome}: falhou - {e}')
     if 'avisos' in so:
         passo('Avisos', lambda: rodar_avisos(db, envs, linhas))
+    if 'avisos' in so and _sim(cfg.get('telegram_avisos')) and _sim(cfg.get('aviso_legenda'), True):
+        def _legenda_saiu():
+            minutos = max(5, _num(cfg.get('legenda_auto_minutos'), 30))
+            ult = pdb.meta_ler(db, 'legsaiu_ultimo')
+            if ult and time.time() - float(ult) < minutos * 60 - 30:
+                return ''
+            proc = _procurador_legendas(L, envs, db)
+            if not proc:
+                return ''
+            pdb.meta_gravar(db, 'legsaiu_ultimo', time.time())
+            streams = {x.strip().lower() for x in (cfg.get('series_streaming') or '').split('|') if x.strip()}
+            return avisar_legendas_saiu(db, envs, linhas, streams, proc)
+        passo('Legenda disponivel', _legenda_saiu)
     if 'resumo' in so and resumo_devido(db):
         passo('Resumo', lambda: enviar_resumo(db, envs, linhas))
     if 'backup' in so and _sim(cfg.get('backup_automatico')):
