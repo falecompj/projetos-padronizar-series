@@ -169,8 +169,8 @@ Séries com status diferente de "acompanhando" não entram na busca. O último v
 
 - Pasta: `padronizar-series`
 - Repositorio: falecompj/projetos-padronizar-series
-- Arquivos versionados: 207
-- Por tipo: .bak (179), .py (15), .ps1 (5), .ico (2), .spec (2), .example (1), .gitignore (1), .md (1)
+- Arquivos versionados: 215
+- Por tipo: .bak (186), .py (15), .ps1 (6), .ico (2), .spec (2), .example (1), .gitignore (1), .md (1)
 
 ### Variaveis de ambiente (.env - apenas os nomes)
 
@@ -198,6 +198,7 @@ Séries com status diferente de "acompanhando" não entram na busca. O último v
 ### Arquivos na raiz da pasta
 
 - `.env.example`
+- `bot.ps1`
 - `controle_agente.py`
 - `ControleSeries.spec`
 - `gerar_exes.ps1`
@@ -222,7 +223,7 @@ Séries com status diferente de "acompanhando" não entram na busca. O último v
 
 ### Subpastas
 
-- `backups/` (183 arquivo(s))
+- `backups/` (190 arquivo(s))
 <!-- AUTO:FIM -->
 
 ## Jellyfin na aba "Para assistir"
@@ -277,8 +278,14 @@ Opcoes na aba **Avisos**; chaves e caminhos ficam no `.env` (modelo em `.env.exa
   (tabela `avisos`). Ao ligar pela 1a vez, o que ja existe vira "conhecido" (sem inundar o celular). Crie o bot no @BotFather, mande /start
   e use **Descobrir meu chat id**. **Testar Telegram** confirma.
 - **Bot como controle de series** (comandos no Telegram, sem videos): so o chat de `TELEGRAM_CHAT_ID` e atendido. Quem atende e a janela
-  (enquanto aberta, a cada ~6 s) ou o agente em modo `--agente --loop 15` (com a janela fechada); so um programa le o bot por vez. Com o agente
-  rodando so a cada 15 min (tarefa agendada simples), o bot responde nesse ritmo. Desligar: `TELEGRAM_COMANDOS=nao` no `.env`.
+  (enquanto aberta), o agente em modo `--agente --loop 15` (com a janela fechada) ou, **o mais rapido**, o **bot dedicado** (`.\bot.ps1 iniciar`:
+  processo oculto `--bot`, sem janela, resposta em ~1 s mesmo com a janela fechada e durante as rodadas do agente). So um programa le o bot por
+  vez: com o bot dedicado rodando, a janela e o agente nao leem o Telegram, e a janela atualiza as abas quando o bot marca algo. Todos usam
+  espera longa no Telegram (a mensagem e atendida assim que chega) e guardam a leitura das pastas em cache (90 s; 10 min + renovacao a cada
+  minuto no bot dedicado). Com o agente rodando so a cada 15 min (tarefa agendada simples, sem `--loop`), o bot responde nesse ritmo: use o
+  bot dedicado. `.\bot.ps1`: menu | `iniciar` | `parar` | `reiniciar` | `status` | `log` | `frente` (nesta janela, para ver erros) |
+  `atalho`/`sematalho` (inicia no login pela pasta Inicializar, sem tarefa agendada) | `-Exe` usa o ControleSeries.exe. Log: `_Organizador\bot.log`
+  (cada comando mostra o tempo de resposta em ms). Desligar os comandos: `TELEGRAM_COMANDOS=nao` no `.env`.
   `/assistir`, `/serie nome`, `/visto nome` (proximo episodio) ou `/visto nome S02E05`, `/ate nome S02E05` (se for anterior, volta a marcacao),
   `/temporada nome 2`, `/desfazer` (desfaz a ultima marcacao), `/semana`, `/stats`, `/add nome` ou `/add <id ou link do TMDB> [esposa] [streaming] [visto]`,
   `/ajuda`. **Botoes e menu**: `/menu` (ou `/start`) mostra botoes sob a mensagem (nao ha teclado fixo); em `/assistir` cada serie e um botao (ficha > *Marcar SxxEyy como visto*, *Abrir no TMDB*); mandar so o nome da serie procura nas suas;

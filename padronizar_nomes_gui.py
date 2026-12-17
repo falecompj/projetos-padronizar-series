@@ -64,7 +64,7 @@ try:
 except ImportError:  # permite importar a logica sem interface (testes)
     tk = None
 
-VERSAO = '2026.12.15-e (Controle de series: painel, calendario, Jellyfin, legendas Legendas.net/SubDL, busca de legenda)'   # aparece no titulo da janela: confira para saber o que esta rodando
+VERSAO = '2026.12.17-a (Controle de series: painel, calendario, Jellyfin, legendas Legendas.net/SubDL, busca de legenda)'   # aparece no titulo da janela: confira para saber o que esta rodando
 EXTENSOES = {'.mkv', '.mp4', '.avi', '.srt', '.ass', '.sub', '.idx'}
 MINUSCULAS = {'a', 'an', 'and', 'as', 'at', 'but', 'by', 'de', 'do', 'da', 'das', 'dos', 'e',
               'for', 'in', 'of', 'on', 'or', 'the', 'to', 'with'}
@@ -800,20 +800,32 @@ class App(tk.Tk if tk else object):
         self.after(7000, self._bot_iniciar)
 
     def _bot_iniciar(self):
-        """Atende os comandos do bot do Telegram (/assistir, /visto...) enquanto a janela esta aberta (a cada ~6 s, em segundo plano)."""
+        """Atende os comandos do bot do Telegram (/assistir, /visto...) enquanto a janela esta aberta (espera longa: resposta na hora)."""
         if not padronizar_bot:
             return
         pasta, mod = self.pasta, sys.modules[__name__]
 
         def laco():
+            ultimo = None
             while True:
+                t0, n = time.time(), 0
                 try:
-                    _n, mudou = padronizar_bot.atender(mod, pasta, env_dicts(pasta), log=lambda t: self.fila_app.put(('msg', t)))
+                    if controle_agente and controle_agente.bot_dedicado_ativo(dir_cfg(pasta)):
+                        # o processo --bot (bot.ps1) atende o Telegram; aqui so atualiza as abas quando ele marcar algo
+                        v = pdb.meta_ler(banco(pasta), 'bot_mudou_em')
+                        if ultimo is not None and v and v != ultimo:
+                            self.fila_app.put(('bot_mudou',))
+                        ultimo = v
+                        time.sleep(3)
+                        continue
+                    ultimo = None
+                    n, mudou = padronizar_bot.atender(mod, pasta, env_dicts(pasta), log=lambda t: self.fila_app.put(('msg', t)), espera=15)
                     if mudou:
                         self.fila_app.put(('bot_mudou',))
                 except Exception:
                     registrar_erro(pasta, 'bot', traceback.format_exc())
-                time.sleep(6)
+                if not n and time.time() - t0 < 2:
+                    time.sleep(2)
         threading.Thread(target=laco, daemon=True).start()
 
     def _batimento(self):
@@ -2263,6 +2275,8 @@ def pasta_das_series():
 def main():
     if '--agente' in sys.argv:                         # modo sem janela (Agendador de Tarefas): ver controle_agente.py
         sys.exit(controle_agente.principal(sys.modules[__name__], sys.argv))
+    if '--bot' in sys.argv:                            # so o bot do Telegram, sem janela (bot.ps1)
+        sys.exit(controle_agente.principal_bot(sys.modules[__name__], sys.argv))
     pasta = pasta_das_series()
     try:
         migrar_organizador(pasta)

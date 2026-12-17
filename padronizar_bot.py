@@ -3,6 +3,8 @@
 Quem atende: a janela do programa (enquanto aberta) OU o agente (`--agente --loop`), nunca os dois ao mesmo tempo.
 Seguranca: so o(s) chat(s) de TELEGRAM_CHAT_ID sao atendidos; mensagens de qualquer outro chat sao ignoradas.
 Desligar: TELEGRAM_COMANDOS=nao no .env.
+Resposta rapida: `espera` = espera longa no Telegram (a mensagem chega na hora, sem esperar o proximo ciclo) e a leitura das pastas fica em
+cache (BIB_TTL). O modo mais rapido e o processo proprio `--bot` (bot.ps1), que nao depende da janela nem das rodadas do agente.
 
 Comandos (ver AJUDA): /assistir /serie /visto /ate /temporada /desfazer /semana /stats /add /ajuda
 Marcar um episodio = ter visto tudo ate ele (mesma regra da tela "Marcar visto (streaming)"); as marcacoes entram nas estatisticas
@@ -12,6 +14,7 @@ import hashlib
 import json
 import os
 import re
+import threading
 import time
 import traceback
 from datetime import date, datetime
@@ -20,7 +23,7 @@ import padronizar_avisos as av
 import padronizar_db as pdb
 import padronizar_extras as ext
 
-VERSAO = '2026.12.14-botoes'
+VERSAO = '2026.12.17-rapido'
 _AVISOU = False
 
 AJUDA = (
@@ -60,13 +63,30 @@ def _se(p):
     return ext.se_txt(*p)
 
 
+# A leitura das pastas (os.walk + stat de cada episodio) e a parte lenta de cada comando: fica em cache.
+BIB_TTL = 90                    # segundos; o processo --bot aumenta e renova em segundo plano
+_BIB = {'t': 0.0, 'pasta': None, 'eps': None}
+_BIB_LOCK = threading.Lock()
+
+
+def biblioteca(L, pasta, forcar=False):
+    """Episodios das pastas (L.listar_biblioteca) com cache de BIB_TTL segundos. Devolve uma copia rasa (cada comando pode mexer a vontade)."""
+    with _BIB_LOCK:
+        if not forcar and _BIB['eps'] is not None and _BIB['pasta'] == pasta and time.time() - _BIB['t'] < BIB_TTL:
+            return [dict(e) for e in _BIB['eps']]
+    eps = L.listar_biblioteca(pasta)                                  # fora do lock: um comando nao espera o outro
+    with _BIB_LOCK:
+        _BIB.update(t=time.time(), pasta=pasta, eps=eps)
+    return [dict(e) for e in eps]
+
+
 class Ctx:
     """Fotografia dos dados no momento do comando (igual a que as abas Series/Streaming usam)."""
 
     def __init__(self, L, pasta, envs):
         self.L, self.pasta, self.envs = L, pasta, envs
         self.db = L.banco(pasta)
-        eps = L.listar_biblioteca(pasta)
+        eps = biblioteca(L, pasta)
         self.series = L.todas_series(pasta, eps)
         self.cfg = pdb.ler_dict(self.db, 'config')
         self.cal = pdb.ler_calendario(self.db)
@@ -108,7 +128,7 @@ def _mk(*linhas):
                                 for ln in linhas if ln]}
 
 
-MENU_RODAPE = [('Menu', 'm:m')]
+MENU_RODAPE = [('\u2b05 Menu', 'm:m')]       # botao 'voltar ao menu' (em todas as telas)
 MENU_INLINE = _mk([('Assistir agora', 'm:a'), ('Lancamentos da semana', 'm:s')],
                   [('Estatisticas', 'm:t'), ('Desfazer ultima marcacao', 'm:d')],
                   [('Buscar serie', 'm:b'), ('Adicionar serie', 'm:n')])
@@ -471,8 +491,20 @@ def cmd_add(ctx, args):
 
 
 # ---------------------------------------------------------------- despacho
+def _com_menu(markup):
+    """Garante o botao de voltar ao menu em qualquer tela (menos no proprio menu)."""
+    if not markup:
+        return _mk(MENU_RODAPE)
+    linhas = markup.get('inline_keyboard')
+    if linhas is None:
+        return markup
+    if any(b.get('callback_data') == 'm:m' for ln in linhas for b in ln) or markup is MENU_INLINE:
+        return markup
+    return {'inline_keyboard': linhas + [[{'text': MENU_RODAPE[0][0], 'callback_data': MENU_RODAPE[0][1]}]]}
+
+
 def _fim(ctx, resp, mudou):
-    return [(resp, ctx.markup or _mk(MENU_RODAPE))], mudou
+    return [(resp, _com_menu(ctx.markup))], mudou
 
 
 def _resultados_tmdb(ctx, nome):
@@ -612,8 +644,19 @@ def _responder(cfg_tg, chat, msgs, editar=None):
             av._tg(cfg_tg['token'], 'sendMessage', chat_id=chat, text=parte, disable_web_page_preview=True, **extra)
 
 
-def atender(L, pasta, envs, log=None, agora=None):
-    """Le as mensagens e toques em botoes novos do bot e responde. Devolve (tratados, mudou_algo). Nunca levanta erro de rede."""
+def _confirmar_toque(token, cid):
+    """answerCallbackQuery em paralelo: tira o 'relogio' do botao sem atrasar a resposta."""
+    def f():
+        try:
+            av._tg(token, 'answerCallbackQuery', callback_query_id=cid)
+        except ext.ErroExterno:
+            pass
+    threading.Thread(target=f, daemon=True).start()
+
+
+def atender(L, pasta, envs, log=None, agora=None, espera=0):
+    """Le as mensagens e toques em botoes novos do bot e responde. Devolve (tratados, mudou_algo). Nunca levanta erro de rede.
+    espera = segundos de espera longa no Telegram (0 = so olha e volta; ate 25): com espera a mensagem e atendida assim que chega."""
     log = log or (lambda t: None)
     tg = av.telegram_cfg(envs)
     if not tg or not av._sim(ext.pega_env(envs, 'TELEGRAM_COMANDOS'), True):
@@ -634,7 +677,7 @@ def atender(L, pasta, envs, log=None, agora=None):
                 except ext.ErroExterno as e:
                     log(f'Bot: nao consegui remover o teclado fixo ({e}).')
             pdb.meta_gravar(db, 'bot_sem_teclado_v1', '1')
-        corpo = {'timeout': 0, 'limit': 20, 'allowed_updates': ['message', 'callback_query']}
+        corpo = {'timeout': max(0, min(int(espera), 25)), 'limit': 20, 'allowed_updates': ['message', 'callback_query']}
         off = pdb.meta_ler(db, 'bot_offset')
         if off:
             corpo['offset'] = int(off)
@@ -659,11 +702,9 @@ def atender(L, pasta, envs, log=None, agora=None):
             if texto:
                 log(f'Bot: mensagem de chat nao autorizado ({chat}) ignorada.')
             continue
+        t0 = time.time()
         if cb:
-            try:
-                av._tg(tg['token'], 'answerCallbackQuery', callback_query_id=cb['id'])      # tira o "relogio" do botao
-            except ext.ErroExterno:
-                pass
+            _confirmar_toque(tg['token'], cb['id'])                                          # tira o "relogio" do botao
             idade = 0
         else:
             idade = agora - float(msg.get('date') or agora)
@@ -686,5 +727,10 @@ def atender(L, pasta, envs, log=None, agora=None):
             log(f'Bot: nao consegui responder: {e}')
         n += 1
         mudou = mudou or mud
-        log(f'Bot: {texto.split()[0]} -> {"gravou" if mud else "ok"}')
+        log(f'Bot: {texto.split()[0]} -> {"gravou" if mud else "ok"} ({int((time.time() - t0) * 1000)} ms)')
+    if mudou:
+        try:
+            pdb.meta_gravar(db, 'bot_mudou_em', str(time.time()))          # a janela (outro processo) ve isto e atualiza as abas
+        except Exception:
+            pass
     return n, mudou

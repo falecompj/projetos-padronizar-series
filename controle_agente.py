@@ -6,12 +6,14 @@ Uso (o mesmo .exe/.py do programa):
     ControleSeries.exe --agente              uma rodada e sai (ideal para o Agendador de Tarefas, a cada 15 min)
     ControleSeries.exe --agente --loop 15    fica rodando e repete a cada 15 minutos
 Instalacao no Windows: instalar_agente.ps1 (cria a tarefa agendada).
+    ControleSeries.exe --bot                 so o bot do Telegram, sem janela, resposta imediata (controlado por bot.ps1)
 
 Com a janela do programa ABERTA, o agente nao faz nada (a janela ja faz tudo): evita avisos e downloads em dobro.
 Log: _Organizador\\agente.log
 """
 import os
 import sys
+import threading
 import time
 import traceback
 from datetime import datetime
@@ -52,9 +54,33 @@ def janela_ativa(pasta_cfg, agora=None, tolerancia=180):
         return False
 
 
+# ---- bot dedicado (--bot): outro processo atende o Telegram; janela e agente deixam de ler o bot
+def arq_bot(pasta_cfg):
+    return os.path.join(pasta_cfg, 'bot_ativo.txt')
+
+
+def marcar_bot_ativo(pasta_cfg):
+    try:
+        with open(arq_bot(pasta_cfg), 'w') as f:
+            f.write(f'{time.time()} {os.getpid()}')
+    except OSError:
+        pass
+
+
+def bot_dedicado_ativo(pasta_cfg, agora=None, tolerancia=60, ignorar_pid=None):
+    try:
+        with open(arq_bot(pasta_cfg)) as f:
+            t, _, pid = f.read().strip().partition(' ')
+        if ignorar_pid and pid == str(ignorar_pid):
+            return False
+        return (agora or time.time()) - float(t) < tolerancia
+    except (OSError, ValueError):
+        return False
+
+
 # ---- log (arquivo pequeno, sem crescer para sempre)
-def escrever_log(pasta_cfg, texto):
-    arq = os.path.join(pasta_cfg, 'agente.log')
+def escrever_log(pasta_cfg, texto, nome='agente.log'):
+    arq = os.path.join(pasta_cfg, nome)
     try:
         if os.path.exists(arq) and os.path.getsize(arq) > 300_000:
             with open(arq, 'rb') as f:
@@ -218,20 +244,75 @@ def principal(L, argv):
                 os.remove(trava)
             except OSError:
                 pass
-    def atender_bot():
-        """Responde os comandos do bot (so quando a janela esta fechada: so um programa pode ler o bot por vez)."""
-        if not padronizar_bot or janela_ativa(pasta_cfg):
-            return
+    def atender_bot(espera=0):
+        """Responde os comandos do bot (so quando a janela esta fechada e nao ha bot dedicado: so um programa le o bot por vez)."""
+        if not padronizar_bot or janela_ativa(pasta_cfg) or bot_dedicado_ativo(pasta_cfg):
+            return 0
         try:
-            padronizar_bot.atender(L, pasta, L.env_dicts(pasta), log=lambda t: escrever_log(pasta_cfg, t))
+            n, _ = padronizar_bot.atender(L, pasta, L.env_dicts(pasta), log=lambda t: escrever_log(pasta_cfg, t), espera=espera)
+            return n
         except Exception:
             escrever_log(pasta_cfg, 'bot: erro inesperado: ' + traceback.format_exc().splitlines()[-1])
+            return 0
     atender_bot()
+    if loop:
+        def laco_bot():                                     # numa linha propria: o bot responde mesmo durante uma rodada longa
+            while True:
+                t0 = time.time()
+                n = atender_bot(espera=20)
+                if not n and time.time() - t0 < 2:
+                    time.sleep(2)
+        threading.Thread(target=laco_bot, daemon=True).start()
     rodada()
     while loop:
-        fim = time.time() + loop * 60
-        while time.time() < fim:                            # entre uma rodada e outra, atende o bot a cada ~6 s
-            atender_bot()
-            time.sleep(max(0, min(6, fim - time.time())))
+        time.sleep(loop * 60)
         rodada()
     return 0
+
+
+def principal_bot(L, argv):
+    """`--bot`: processo so do bot do Telegram (sem janela). Espera longa no Telegram: o comando e atendido na hora."""
+    pasta = L.pasta_das_series()
+    try:
+        L.migrar_organizador(pasta)
+    except OSError:
+        pass
+    pasta_cfg = L.dir_cfg(pasta)
+    os.makedirs(pasta_cfg, exist_ok=True)
+
+    def log(t):
+        escrever_log(pasta_cfg, t, 'bot.log')
+    if not padronizar_bot:
+        log('padronizar_bot.py nao encontrado.')
+        return 1
+    if bot_dedicado_ativo(pasta_cfg, ignorar_pid=os.getpid()):
+        log('Ja existe um bot dedicado rodando; este foi encerrado.')
+        return 0
+    padronizar_bot.BIB_TTL = 600                            # o refresco abaixo mantem o cache novo; o comando nunca espera a leitura das pastas
+
+    def refresco():
+        while True:
+            try:
+                padronizar_bot.biblioteca(L, pasta, forcar=True)
+            except Exception:
+                pass
+            time.sleep(60)
+    threading.Thread(target=refresco, daemon=True).start()
+    log(f'Bot dedicado iniciado (PID {os.getpid()}, versao {padronizar_bot.VERSAO}).')
+    falhas = 0
+    while True:
+        marcar_bot_ativo(pasta_cfg)
+        t0, n = time.time(), 0
+        try:
+            n, _ = padronizar_bot.atender(L, pasta, L.env_dicts(pasta), log=log, espera=20)
+        except Exception:
+            log('erro inesperado: ' + traceback.format_exc().splitlines()[-1])
+            try:
+                L.registrar_erro(pasta, 'bot', traceback.format_exc())
+            except Exception:
+                pass
+        if n == 0 and time.time() - t0 < 2:                 # sem rede / bot desligado no .env: nao fica em laco apertado
+            falhas = min(falhas + 1, 5)
+            time.sleep(min(10, 1 + falhas * 2))
+        else:
+            falhas = 0

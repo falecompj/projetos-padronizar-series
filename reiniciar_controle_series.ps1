@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
   reiniciar_controle_series.ps1 - Para o Controle de series (janela) e o agente (tarefa agendada / --agente) e abre a janela de novo.
   Use depois de atualizar os arquivos .py, para o programa carregar a versao nova.
@@ -7,7 +7,7 @@
          .\reiniciar_controle_series.ps1 -SemAbrir    so para (nao reabre)
          .\reiniciar_controle_series.ps1 -RodarAgente tambem dispara a tarefa do agente agora
 
-  Nao altera nenhum arquivo do projeto. Apaga so o gui_ativa.txt (marca de "janela aberta"), que fica velho quando a janela e fechada a forca.
+  Nao mexe no bot dedicado (use .\bot.ps1 reiniciar para ele). Nao altera nenhum arquivo do projeto. Apaga so o gui_ativa.txt (marca de "janela aberta"), que fica velho quando a janela e fechada a forca.
 #>
 param([switch]$SemAbrir, [switch]$RodarAgente)
 $ErrorActionPreference = 'Continue'
@@ -37,7 +37,7 @@ $procs = @(Get-CimInstance Win32_Process | Where-Object {
     $_.ProcessId -ne $PID -and (
         $_.Name -ieq 'ControleSeries.exe' -or
         ($_.Name -match '^pythonw?\.exe$' -and $_.CommandLine -match 'padronizar_nomes_gui|controle_agente'))
-})
+} | Where-Object { $_.CommandLine -notmatch '--bot' })   # o bot dedicado (bot.ps1) nao e parado nem reaberto como janela
 $gui = $procs | Where-Object { $_.CommandLine -and $_.CommandLine -notmatch '--agente' } | Select-Object -First 1
 $agentes = @($procs | Where-Object { $_.CommandLine -match '--agente' })
 
