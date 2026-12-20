@@ -256,6 +256,20 @@ def principal(L, argv):
             return 0
     atender_bot()
     if loop:
+        if padronizar_bot:
+            # o agente tambem atende o bot: mesmo cache do --bot (a lista das pastas e renovada em segundo plano; o comando nunca espera a leitura)
+            padronizar_bot.BIB_TTL = 600
+
+            def refresco():
+                while True:
+                    if not janela_ativa(pasta_cfg) and not bot_dedicado_ativo(pasta_cfg):
+                        try:
+                            padronizar_bot.biblioteca(L, pasta, forcar=True)
+                        except Exception:
+                            pass
+                    time.sleep(60)
+            threading.Thread(target=refresco, daemon=True).start()
+
         def laco_bot():                                     # numa linha propria: o bot responde mesmo durante uma rodada longa
             while True:
                 t0 = time.time()
