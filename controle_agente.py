@@ -105,6 +105,7 @@ def _acompanhadas(L, pasta, db):
 _VISTOS_PASTA = {}                       # nome -> tamanho da leitura anterior (arquivo que ainda cresce nao e movido)
 _TRAVA_PASTA = threading.Lock()
 _RESCAN_PASTA = [0.0]
+_ESPERANDO = {}                         # arquivo -> motivo ja avisado no log (avisa so quando muda)
 
 
 def ciclo_pasta(L, pasta, log=print):
@@ -120,6 +121,12 @@ def ciclo_pasta(L, pasta, log=print):
         L.organizar_pasta(pasta)
         itens, sem_grupo = L.escanear(pasta, _VISTOS_PASTA, forcar=False)
         partes = []
+        atuais = {i['original']: i['status'] for i in itens if i['status'] != 'OK'}
+        for orig, motivo in atuais.items():              # diz no log POR QUE um arquivo nao foi movido (uma vez por motivo)
+            if _ESPERANDO.get(orig) != motivo:
+                partes.append(f'Pasta: aguardando "{orig}" - {motivo.lower()}')
+        _ESPERANDO.clear()
+        _ESPERANDO.update(atuais)
         if sem_grupo:
             try:
                 novas = L.registrar_sem_grupo(pasta, sem_grupo)
