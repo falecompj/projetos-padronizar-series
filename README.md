@@ -169,8 +169,8 @@ Séries com status diferente de "acompanhando" não entram na busca. O último v
 
 - Pasta: `padronizar-series`
 - Repositorio: falecompj/projetos-padronizar-series
-- Arquivos versionados: 220
-- Por tipo: .bak (191), .py (15), .ps1 (6), .ico (2), .spec (2), .example (1), .gitignore (1), .md (1)
+- Arquivos versionados: 225
+- Por tipo: .bak (196), .py (15), .ps1 (6), .ico (2), .spec (2), .example (1), .gitignore (1), .md (1)
 
 ### Variaveis de ambiente (.env - apenas os nomes)
 
@@ -224,7 +224,7 @@ Séries com status diferente de "acompanhando" não entram na busca. O último v
 
 ### Subpastas
 
-- `backups/` (195 arquivo(s))
+- `backups/` (200 arquivo(s))
 <!-- AUTO:FIM -->
 
 ## Jellyfin na aba "Para assistir"
