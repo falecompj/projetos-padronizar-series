@@ -516,6 +516,33 @@ def jellyfin_atualizar_biblioteca(cfg):
     _jf(cfg, 'POST', '/Library/Refresh')
 
 
+def jellyfin_series_orfas(cfg, pasta, maximo=5):
+    """Series que o Jellyfin ainda lista mas cuja PASTA nao existe mais em `pasta` (ex.: a ultima foi vista e a pasta foi removida).
+    So considera caminhos dentro de `pasta` (o mesmo disco que este programa enxerga) e so quando `pasta` esta acessivel;
+    nunca devolve serie cuja pasta ainda existe. Devolve [(id, nome, caminho)] (ate `maximo`)."""
+    raiz = os.path.normcase(os.path.abspath(pasta))
+    if not os.path.isdir(pasta):
+        return []
+    uid = _uid(cfg, cfg['usuario'])
+    dados = _jf(cfg, 'GET', f'/Users/{uid}/Items', Recursive='true', IncludeItemTypes='Series', Fields='Path',
+                EnableTotalRecordCount='false', Limit=5000) or {}
+    saida = []
+    for it in dados.get('Items') or []:
+        p = it.get('Path') or ''
+        if not p or not it.get('Id'):
+            continue
+        pn = os.path.normcase(os.path.abspath(p))
+        if not pn.startswith(raiz + os.sep) or pn == raiz or os.path.exists(p):
+            continue
+        saida.append((it['Id'], it.get('Name') or p, p))
+    return saida[:maximo]
+
+
+def jellyfin_remover_item(cfg, item_id):
+    """Tira o item do Jellyfin (use so para o que ja nao existe no disco)."""
+    _jf(cfg, 'DELETE', f'/Items/{item_id}')
+
+
 def jellyfin_usuarios(cfg):
     return [(u.get('Id'), u.get('Name') or '') for u in (_jf(cfg, 'GET', '/Users') or [])]
 

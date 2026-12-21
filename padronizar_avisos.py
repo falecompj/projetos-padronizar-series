@@ -534,6 +534,26 @@ def gerar_arquivos(banco, envs, linhas):
 
 
 # ------------------------------------------------------------------ uma rodada de rotinas (usada pelo agente e pela tela)
+def somar_vistos_jellyfin(db, eps, ultimos):
+    """Acrescenta ao 'ultimo visto' de cada serie o que o Jellyfin marcou como visto (copia no banco, renovada pelo agente a cada 10 min).
+    Assim o aviso "SAIU" nao fala de um episodio que voce ja assistiu la, mesmo que o arquivo nao esteja mais (ou nunca esteve) na pasta."""
+    nomes = {ext.chave_serie(e['serie']): e['serie'].lower() for e in eps}
+    for k in ultimos:
+        nomes.setdefault(ext.chave_serie(k), k)
+    res = {k: dict(v) for k, v in (ultimos or {}).items()}
+    for v in pdb.ler_jf_episodios(db).values():
+        if not v.get('visto') or not v.get('temporada'):
+            continue
+        k = nomes.get(ext.chave_serie(v['serie']))
+        if not k:
+            continue
+        te = (int(v['temporada']), int(v['episodio']))
+        atual = res.get(k)
+        if not atual or te > (atual['s'], atual['e']):
+            res[k] = {'nome': atual['nome'] if atual else v['serie'], 's': te[0], 'e': te[1], 'origem': 'jellyfin'}
+    return res
+
+
 def levantar(L, pasta, hoje=None):
     """(banco, eps, linhas): a lista de links (Para assistir / Atrasado / Futuro) calculada do jeito de sempre.
     L = o modulo da logica (padronizar_nomes_gui), igual as abas do painel."""
@@ -541,6 +561,10 @@ def levantar(L, pasta, hoje=None):
     db = L.banco(pasta)
     eps = L.listar_biblioteca(pasta)
     ultimos = L.ler_ultimos_vistos(pasta, eps)
+    try:
+        ultimos = somar_vistos_jellyfin(db, eps, ultimos)
+    except Exception:                                           # sem copia do Jellyfin: segue como antes
+        pass
     try:
         jfp = pdb.ler_jf_proximos(db)
     except Exception:

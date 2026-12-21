@@ -26,7 +26,7 @@ try:
 except ImportError:
     padronizar_bot = None
 
-PASSOS = ('jellyfin', 'calendario', 'streaming', 'legendas', 'avisos')
+PASSOS = ('pasta', 'jellyfin', 'assistidos', 'calendario', 'streaming', 'legendas', 'avisos')
 
 
 def _sim(v, padrao=False):
@@ -102,6 +102,63 @@ def _acompanhadas(L, pasta, db):
             if (info.get(k) or {}).get('status', 'acompanhando') == 'acompanhando']
 
 
+_VISTOS_PASTA = {}                       # nome -> tamanho da leitura anterior (arquivo que ainda cresce nao e movido)
+_TRAVA_PASTA = threading.Lock()
+_RESCAN_PASTA = [0.0]
+
+
+def ciclo_pasta(L, pasta, log=print):
+    """O mesmo ciclo do monitor da janela: organiza os arquivos do programa, le a pasta, renomeia/move para
+    Grupo\\Serie\\Serie SxxExx (video e legenda) e pede ao Jellyfin para atualizar. Devolve o texto do que fez ('' se nada).
+    Desligue com agente_monitor_pasta = nao; para so listar, agente_monitor_aplicar = nao."""
+    if not _TRAVA_PASTA.acquire(False):
+        return ''                                           # outro ciclo ainda rodando
+    try:
+        if not config_sim_agente(L, pasta, 'agente_monitor_pasta', True) or not os.path.isdir(pasta):
+            return ''
+        L.garantir_config(pasta)
+        L.organizar_pasta(pasta)
+        itens, sem_grupo = L.escanear(pasta, _VISTOS_PASTA, forcar=False)
+        partes = []
+        if sem_grupo:
+            try:
+                novas = L.registrar_sem_grupo(pasta, sem_grupo)
+            except OSError:
+                novas = []
+            if novas:
+                partes.append('Serie(s) sem grupo, adicionada(s) comentada(s) em Grupos: ' + ', '.join(novas))
+        if config_sim_agente(L, pasta, 'agente_monitor_aplicar', True) and any(i['status'] == 'OK' for i in itens):
+            feitos, erros = L.aplicar(pasta, itens, forcar=False)
+            if feitos:
+                partes.append(f'Pasta: {feitos} arquivo(s) renomeado(s)/movido(s).')
+                _rescan_jellyfin(L, pasta)
+            for e in erros[:5]:
+                partes.append('Pasta: falhou - ' + e)
+        return ' | '.join(partes)
+    finally:
+        _TRAVA_PASTA.release()
+
+
+def config_sim_agente(L, pasta, chave, padrao):
+    try:
+        return L.config_sim(pasta, chave, 'sim' if padrao else 'nao')
+    except Exception:
+        return padrao
+
+
+def _rescan_jellyfin(L, pasta):
+    """Avisa o Jellyfin (no maximo 1 vez a cada 20 s), como a janela faz depois de renomear."""
+    if time.time() - _RESCAN_PASTA[0] < 20 or not config_sim_agente(L, pasta, 'jellyfin_atualizar', True):
+        return
+    try:
+        jf = ext.jellyfin_cfg(L.env_dicts(pasta))
+        if jf:
+            _RESCAN_PASTA[0] = time.time()
+            ext.jellyfin_atualizar_biblioteca(jf)
+    except Exception:
+        pass
+
+
 def uma_rodada(L, pasta, passos=None, log=print):
     """Roda os passos pedidos, cada um isolado (rede fora ou chave errada nao derruba os demais).
     L = modulo da logica (padronizar_nomes_gui). Devolve a lista de textos (tambem enviados a `log`)."""
@@ -125,6 +182,9 @@ def uma_rodada(L, pasta, passos=None, log=print):
             dizer(f'{nome}: falhou - {e}')
             L.registrar_erro(pasta, f'agente {nome}', traceback.format_exc())
 
+    def pasta_():
+        return ciclo_pasta(L, pasta)
+
     def jellyfin():
         jf = ext.jellyfin_cfg(envs)
         if not jf or not jf.get('usuario'):
@@ -140,6 +200,53 @@ def uma_rodada(L, pasta, passos=None, log=print):
         ext.calendario_do_jellyfin(db, snap['proximos'])
         pdb.corrigir_datas_assistidas(db, ext.datas_reais_vistos(pdb.ler_jf_episodios(db)))
         return ''
+
+    def assistidos():
+        """Episodios que o Jellyfin marcou como vistos saem da pasta (Lixeira, da para recuperar) e ficam em 'assistidas'; a pasta da
+        serie sai quando nao sobra nenhum video. Depois pede o rescan e tira do Jellyfin a serie cuja pasta nao existe mais.
+        Desligar: config 'agente_remover_assistidos' = nao."""
+        if not _sim(cfg.get('agente_remover_assistidos'), True):
+            return ''
+        jf = ext.jellyfin_cfg(envs)
+        if not jf or not jf.get('usuario'):
+            return ''
+        ult = pdb.meta_ler(db, 'agente_limpeza_ultimo')
+        if ult and time.time() - float(ult) < 10 * 60 - 30:
+            return ''
+        pdb.meta_gravar(db, 'agente_limpeza_ultimo', time.time())
+        eps = [e for e in L.listar_biblioteca(pasta) if e['tem_video']]
+        lista = ext.vistos_no_jellyfin(eps, ext.jellyfin_vistos(jf)) if eps else []
+        try:
+            datas = {(ext.chave_serie(v['serie']), v['temporada'], v['episodio']): v['ultima_reproducao']
+                     for v in pdb.ler_jf_episodios(db).values() if v.get('visto') and v.get('ultima_reproducao')}
+        except Exception:
+            datas = {}
+        feitos, erros = [], []
+        for ep in lista:
+            rem, er = L.remover_episodio(pasta, ep, True, datas.get((ext.chave_serie(ep['serie']), ep['temporada'], ep['episodio'])))
+            if rem:
+                feitos.append(f"{ep['serie']} S{ep['temporada']:02d}E{ep['episodio']:02d}")
+            erros += er
+        if feitos:
+            try:
+                ext.jellyfin_atualizar_biblioteca(jf)
+            except ext.ErroExterno:
+                pass
+        orfas = []
+        try:
+            for item_id, nome, caminho in ext.jellyfin_series_orfas(jf, pasta):
+                ext.jellyfin_remover_item(jf, item_id)
+                orfas.append(nome)
+        except ext.ErroExterno as e:
+            erros.append(f'Jellyfin (series sem pasta): {e}')
+        partes = []
+        if feitos:
+            partes.append(f"Assistidos removidos ({len(feitos)}, na Lixeira): " + ', '.join(feitos[:8]) + ('...' if len(feitos) > 8 else ''))
+        if orfas:
+            partes.append('Series sem pasta tiradas do Jellyfin: ' + ', '.join(orfas))
+        if erros:
+            partes.append('Avisos: ' + '; '.join(erros[:3]))
+        return ' | '.join(partes)
 
     def calendario():
         chave = ext.tmdb_chave(envs)
@@ -199,7 +306,7 @@ def uma_rodada(L, pasta, passos=None, log=print):
             dizer(t)
         return ''
 
-    for nome, f in (('jellyfin', jellyfin), ('calendario', calendario), ('streaming', streaming), ('legendas', legendas),
+    for nome, f in (('pasta', pasta_), ('jellyfin', jellyfin), ('assistidos', assistidos), ('calendario', calendario), ('streaming', streaming), ('legendas', legendas),
                     ('avisos', avisos)):
         if nome in passos:
             passo(nome, f)
@@ -269,6 +376,20 @@ def principal(L, argv):
                             pass
                     time.sleep(60)
             threading.Thread(target=refresco, daemon=True).start()
+
+        def monitor_pasta():                                # monitora a pasta como a janela (a cada N s), sem esperar a rodada longa
+            while True:
+                seg = 60
+                try:
+                    seg = max(10, L.config_num(pasta, 'agente_monitor_segundos', 60))
+                    if not janela_ativa(pasta_cfg):
+                        t = ciclo_pasta(L, pasta)
+                        if t:
+                            escrever_log(pasta_cfg, t)
+                except Exception:
+                    escrever_log(pasta_cfg, 'pasta: erro inesperado: ' + traceback.format_exc().splitlines()[-1])
+                time.sleep(seg)
+        threading.Thread(target=monitor_pasta, daemon=True).start()
 
         def laco_bot():                                     # numa linha propria: o bot responde mesmo durante uma rodada longa
             while True:
