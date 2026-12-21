@@ -169,8 +169,8 @@ Séries com status diferente de "acompanhando" não entram na busca. O último v
 
 - Pasta: `padronizar-series`
 - Repositorio: falecompj/projetos-padronizar-series
-- Arquivos versionados: 226
-- Por tipo: .bak (197), .py (15), .ps1 (6), .ico (2), .spec (2), .example (1), .gitignore (1), .md (1)
+- Arquivos versionados: 227
+- Por tipo: .bak (197), .py (15), .ps1 (7), .ico (2), .spec (2), .example (1), .gitignore (1), .md (1)
 
 ### Variaveis de ambiente (.env - apenas os nomes)
 
@@ -199,6 +199,7 @@ Séries com status diferente de "acompanhando" não entram na busca. O último v
 ### Arquivos na raiz da pasta
 
 - `.env.example`
+- `agente.ps1`
 - `bot.ps1`
 - `controle_agente.py`
 - `ControleSeries.spec`
