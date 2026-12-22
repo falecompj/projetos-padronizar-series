@@ -334,6 +334,26 @@ def tmdb_achar_serie(nome, chave):
     return iguais[0].get('id')
 
 
+def tmdb_nome_pt(nome, chave):
+    """Nome em portugues (TMDB pt-BR) da serie que o arquivo chama pelo nome em ingles, ex.: 'Law and Order Toronto Criminal Intent' ->
+    'Lei & Ordem Toronto Intencao Criminal'. Ignora '&'/'and' e pontuacao ao comparar. None se nao achar com seguranca."""
+    m = re.search(r'\s*[\(\[]\s*((?:19|20)\d{2})\s*[\)\]]\s*$', nome)
+    ano = m.group(1) if m else None
+    base = nome[:m.start()].strip() if m else nome
+
+    def limpa(t):
+        return norm(re.sub(r'\band\b|&', ' ', (t or '').lower()))
+    alvo = limpa(base)
+    dados = _tmdb('/search/tv', chave, query=base, language='pt-BR') or {}
+    iguais = [r for r in dados.get('results') or [] if alvo in (limpa(r.get('name')), limpa(r.get('original_name')))]
+    if ano:
+        iguais = [r for r in iguais if (r.get('first_air_date') or '')[:4] == ano] or iguais
+    if not iguais:
+        return None
+    iguais.sort(key=lambda r: r.get('first_air_date') or '', reverse=True)
+    return iguais[0].get('name') or None
+
+
 def tmdb_temporadas(tid, chave):
     """[{'t': n, 'eps': [(episodio, 'AAAA-MM-DD' ou '')]}] das temporadas 1..N (sem especiais) de uma serie."""
     d = _tmdb(f'/tv/{int(tid)}', chave) or {}

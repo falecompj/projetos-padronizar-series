@@ -105,6 +105,7 @@ def _acompanhadas(L, pasta, db):
 _VISTOS_PASTA = {}                       # nome -> tamanho da leitura anterior (arquivo que ainda cresce nao e movido)
 _TRAVA_PASTA = threading.Lock()
 _RESCAN_PASTA = [0.0]
+_ALIAS_TENTADO = {}                     # serie sem grupo -> quando tentou achar o nome em portugues no TMDB (de novo so apos 6 h)
 _ESPERANDO = {}                         # arquivo -> motivo ja avisado no log (avisa so quando muda)
 
 
@@ -121,6 +122,15 @@ def ciclo_pasta(L, pasta, log=print):
         L.organizar_pasta(pasta)
         itens, sem_grupo = L.escanear(pasta, _VISTOS_PASTA, forcar=False)
         partes = []
+        if sem_grupo:                                     # arquivo em ingles de uma serie que o Grupos tem em portugues (ou vice-versa)
+            feitas = _resolver_alias(L, pasta, sem_grupo)
+            if feitas:
+                itens, sem_grupo = L.escanear(pasta, _VISTOS_PASTA, forcar=False)
+                for ing, pt, ok in feitas:
+                    if not ok or ing.lower() in {x.lower() for x in sem_grupo}:     # nao resolveu: desfaz a excecao
+                        _remover_excecao(L, pasta, ing)
+                    else:
+                        partes.append(f'Pasta: "{ing}" reconhecida como "{pt}" (grupo ja definido); excecao criada em Excecoes.')
         atuais = {i['original']: i['status'] for i in itens if i['status'] != 'OK'}
         for orig, motivo in atuais.items():              # diz no log POR QUE um arquivo nao foi movido (uma vez por motivo)
             if _ESPERANDO.get(orig) != motivo:
@@ -134,6 +144,7 @@ def ciclo_pasta(L, pasta, log=print):
                 novas = []
             if novas:
                 partes.append('Serie(s) sem grupo, adicionada(s) comentada(s) em Grupos: ' + ', '.join(novas))
+            _avisar_sem_grupo(L, pasta, sem_grupo, partes)
         if config_sim_agente(L, pasta, 'agente_monitor_aplicar', True) and any(i['status'] == 'OK' for i in itens):
             feitos, erros = L.aplicar(pasta, itens, forcar=False)
             if feitos:
@@ -144,6 +155,76 @@ def ciclo_pasta(L, pasta, log=print):
         return ' | '.join(partes)
     finally:
         _TRAVA_PASTA.release()
+
+
+def _resolver_alias(L, pasta, sem_grupo):
+    """Para cada serie sem grupo, procura no TMDB o nome em portugues; se esse nome ja esta em Grupos com um grupo valido,
+    cria a excecao 'nome do arquivo = nome do Grupos'. Assim video, legenda e pasta usam o mesmo nome e o video vai para o grupo.
+    Devolve [(nome no arquivo, nome do Grupos, criou)]. Desligue com agente_alias_tmdb = nao."""
+    if not config_sim_agente(L, pasta, 'agente_alias_tmdb', True):
+        return []
+    try:
+        chave = ext.tmdb_chave(L.env_dicts(pasta))
+    except Exception:
+        chave = ''
+    if not chave:
+        return []
+    db = L.banco(pasta)
+    ativos = {ext.norm(k): k for k, v in L.ler_config(pasta, 'grupos').items() if L.nome_seguro(v)}
+    feitas = []
+    for serie in sorted(sem_grupo):
+        t = _ALIAS_TENTADO.get(serie.lower())
+        if t and time.time() - t < 6 * 3600:
+            continue
+        _ALIAS_TENTADO[serie.lower()] = time.time()
+        try:
+            pt = ext.tmdb_nome_pt(serie, chave)
+        except Exception:
+            _ALIAS_TENTADO[serie.lower()] = time.time() - 6 * 3600 + 600        # falha de rede: tenta de novo em 10 min
+            continue
+        if not pt or ext.norm(pt) == ext.norm(serie):
+            continue
+        k = ativos.get(ext.norm(pt))
+        if not k:
+            continue
+        with pdb.conexao(db) as c:
+            r = c.execute('SELECT serie FROM grupos WHERE chave = ?', (k,)).fetchone()
+            nome = r['serie'] if r else pt
+            if L.nome_seguro(nome) != nome:                  # nome com caractere proibido em arquivo do Windows (: ? * etc.): nao serve de nome de arquivo
+                continue
+            c.execute('INSERT OR REPLACE INTO excecoes (chave, serie, valor, ativo) VALUES (?, ?, ?, 1)', (serie.lower(), serie, nome))
+        feitas.append((serie, nome, True))
+    return feitas
+
+
+def _remover_excecao(L, pasta, serie):
+    with pdb.conexao(L.banco(pasta)) as c:
+        c.execute('DELETE FROM excecoes WHERE chave = ?', (serie.lower(),))
+
+
+def _avisar_sem_grupo(L, pasta, sem_grupo, partes):
+    """Avisa pelo Telegram, uma vez por serie, que ela ficou sem grupo: o arquivo so e renomeado e continua na raiz.
+    Desligue com agente_aviso_sem_grupo = nao."""
+    if not config_sim_agente(L, pasta, 'agente_aviso_sem_grupo', True):
+        return
+    db = L.banco(pasta)
+    novas = [s for s in sorted(sem_grupo) if not pdb.meta_ler(db, 'aviso_sem_grupo:' + s.lower())]
+    if not novas:
+        return
+    cfg = av.telegram_cfg(L.env_dicts(pasta))
+    if not cfg:
+        return
+    linhas = ['📺 Série sem grupo (o arquivo foi só renomeado e continua na pasta principal):']
+    linhas += [f'• {s}' for s in novas]
+    linhas.append('Defina o grupo (Eu ou Eu e Esposa) em Manutenção > Grupos: troque o ??? da linha dessa série. Em até 1 minuto o agente move o arquivo.')
+    try:
+        av.telegram_enviar(cfg, '\n'.join(linhas))
+    except Exception as e:
+        partes.append(f'Aviso de serie sem grupo nao enviado: {e}')
+        return
+    for s in novas:
+        pdb.meta_gravar(db, 'aviso_sem_grupo:' + s.lower(), datetime.now().strftime('%Y-%m-%dT%H:%M:%S'))
+    partes.append('Pasta: avisei pelo Telegram da(s) serie(s) sem grupo: ' + ', '.join(novas))
 
 
 def config_sim_agente(L, pasta, chave, padrao):
