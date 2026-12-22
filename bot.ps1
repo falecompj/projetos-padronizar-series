@@ -5,13 +5,14 @@
 #     .\bot.ps1 reiniciar            -> parar + iniciar (use depois de atualizar os .py)
 #     .\bot.ps1 status               -> mostra se esta rodando, o ultimo sinal de vida e as ultimas linhas do log
 #     .\bot.ps1 log                  -> acompanha o log ao vivo (Ctrl+C para sair)
+#     .\bot.ps1 logagente            -> acompanha ao vivo o log do AGENTE (pasta, legendas, avisos...; Ctrl+C para sair)
 #     .\bot.ps1 frente               -> roda o bot NESTA janela (Ctrl+C para parar) - bom para ver erros
 #     .\bot.ps1 atalho               -> cria um atalho na pasta Inicializar do Windows: o bot sobe oculto quando VOCE fizer login (sem tarefa agendada)
 #     .\bot.ps1 sematalho            -> remove esse atalho
 # Opcoes: -Python "C:\Caminho\python.exe"   -Exe (usa o ControleSeries.exe em vez do .py; precisa estar gerado com a versao nova)
 # O bot dedicado le o Telegram com espera longa (resposta em ~1 s). Enquanto ele roda, a janela e o agente NAO leem o bot (so um programa por vez);
 # a janela continua atualizando as abas quando o bot marca algo. Log: _Organizador\bot.log
-param([ValidateSet("", "parar", "iniciar", "reiniciar", "status", "log", "frente", "atalho", "sematalho")][string]$Acao = "",
+param([ValidateSet("", "parar", "iniciar", "reiniciar", "status", "log", "logagente", "frente", "atalho", "sematalho")][string]$Acao = "",
       [string]$Python = "",
       [switch]$Exe)
 $pasta = $PSScriptRoot
@@ -22,6 +23,12 @@ function Ok($m)    { Write-Host "[OK]    $m" -ForegroundColor Cyan }
 function Aviso($m) { Write-Host "[AVISO] $m" -ForegroundColor Yellow }
 function PastaCfg  { $x = $pastasCfg | Where-Object { Test-Path (Join-Path $_ "bot.log") } | Select-Object -First 1; if ($x) { return $x }; $x = $pastasCfg | Where-Object { Test-Path $_ } | Select-Object -First 1; if ($x) { return $x }; return $pastasCfg[0] }
 function ArqLog    { Join-Path (PastaCfg) "bot.log" }
+# agente.log: o mais recente entre as pastas conhecidas (projeto e C:\Series)
+function ArqLogAgente {
+    $c = @($pastasCfg | ForEach-Object { Join-Path $_ "agente.log" } | Where-Object { Test-Path $_ } | Sort-Object { (Get-Item $_).LastWriteTime } -Descending)
+    if ($c.Count -gt 0) { return $c[0] }
+    return (Join-Path $pastasCfg[0] "agente.log")
+}
 function ProcessosBot {
     Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
         $_.ProcessId -ne $PID -and $_.CommandLine -match '--bot' -and
@@ -122,6 +129,14 @@ function Status {
     if (Test-Path (CaminhoAtalho)) { Ok "Inicia sozinho no login (atalho na pasta Inicializar)." } else { Write-Host "Inicio automatico: desligado (use .\bot.ps1 atalho)." }
     $log = ArqLog
     if (Test-Path $log) { Write-Host "--- $log (ultimas 12 linhas)"; Get-Content $log -Tail 12 -Encoding UTF8 } else { Write-Host "(ainda nao ha $log)" }
+    $la = ArqLogAgente
+    if (Test-Path $la) {
+        $min = [int]((Get-Date) - (Get-Item $la).LastWriteTime).TotalMinutes
+        Write-Host ""
+        if ($min -le 20) { Ok "Agente: ultima atividade no log ha $min min." } else { Aviso "Agente: ultima atividade no log ha $min min (a tarefa agendada roda a cada 15 min; se passou disso, confira a tarefa)." }
+        Write-Host "--- $la (ultimas 5 linhas; acompanhar ao vivo:  .\bot.ps1 logagente)"
+        Get-Content $la -Tail 5 -Encoding UTF8
+    } else { Write-Host "(ainda nao ha agente.log)" }
 }
 
 function CaminhoAtalho { Join-Path ([Environment]::GetFolderPath("Startup")) "Bot Controle Series.lnk" }
@@ -157,6 +172,14 @@ function VerLog {
     Get-Content $log -Wait -Tail 30 -Encoding UTF8
 }
 
+function VerLogAgente {
+    $log = ArqLogAgente
+    if (-not (Test-Path $log)) { Aviso "Ainda nao ha agente.log (procurei em: $($pastasCfg -join ' | '))."; return }
+    $min = [int]((Get-Date) - (Get-Item $log).LastWriteTime).TotalMinutes
+    Write-Host "Acompanhando o log do agente: $log (ultima atividade ha $min min). Ctrl+C para sair..."
+    Get-Content $log -Wait -Tail 30 -Encoding UTF8
+}
+
 function Executar($a) {
     switch ($a) {
         "parar"     { [void](Parar) }
@@ -165,6 +188,7 @@ function Executar($a) {
         "reiniciar" { if (Parar) { Start-Sleep -Seconds 2; Iniciar } }
         "status"    { Status }
         "log"       { VerLog }
+        "logagente" { VerLogAgente }
         "atalho"    { CriarAtalho }
         "sematalho" { RemoverAtalho }
     }
@@ -182,6 +206,7 @@ while ($true) {
     Write-Host " 6) Rodar nesta janela (primeiro plano, para ver erros)"
     Write-Host " 7) Iniciar com o Windows (criar atalho na pasta Inicializar)"
     Write-Host " 8) Remover o inicio com o Windows"
+    Write-Host " 9) Acompanhar o log do AGENTE"
     Write-Host " 0) Sair"
     $o = Read-Host "Escolha"
     switch ($o) {
@@ -193,6 +218,7 @@ while ($true) {
         "6" { Executar "frente" }
         "7" { Executar "atalho" }
         "8" { Executar "sematalho" }
+        "9" { Executar "logagente" }
         "0" { exit 0 }
         default { Aviso "Opcao invalida." }
     }
