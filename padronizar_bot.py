@@ -23,6 +23,7 @@ from datetime import date, datetime
 import padronizar_avisos as av
 import padronizar_db as pdb
 import padronizar_extras as ext
+import teclado_baixo
 
 VERSAO = '2026.12.17-mensagens'
 _AVISOU = False
@@ -664,18 +665,27 @@ def _responder(cfg_tg, chat, msgs, editar=None):
                 extra['parse_mode'] = 'HTML'
             if editar and i == 0 and j == 0 and len(partes) == 1 and (not markup or 'inline_keyboard' in markup):
                 try:
-                    av._tg(cfg_tg['token'], 'editMessageText', chat_id=chat, message_id=editar, text=parte, disable_web_page_preview=True, **extra)
+                    _tg(cfg_tg['token'], 'editMessageText', chat_id=chat, message_id=editar, text=parte, disable_web_page_preview=True, **extra)
                     continue
                 except ext.ErroExterno:
                     pass                                          # igual ao anterior / mensagem antiga: manda uma nova
-            av._tg(cfg_tg['token'], 'sendMessage', chat_id=chat, text=parte, disable_web_page_preview=True, **extra)
+            _tg(cfg_tg['token'], 'sendMessage', chat_id=chat, text=parte, disable_web_page_preview=True, **extra)
+
+
+def _tg(token, metodo, **params):
+    """av._tg passando pelo teclado_baixo: botoes so abaixo da caixa de texto."""
+    envio = teclado_baixo.saida(metodo, params)
+    if envio is None:
+        return True
+    metodo, params = envio
+    return av._tg(token, metodo, **params)
 
 
 def _confirmar_toque(token, cid):
     """answerCallbackQuery em paralelo: tira o 'relogio' do botao sem atrasar a resposta."""
     def f():
         try:
-            av._tg(token, 'answerCallbackQuery', callback_query_id=cid)
+            _tg(token, 'answerCallbackQuery', callback_query_id=cid)
         except ext.ErroExterno:
             pass
     threading.Thread(target=f, daemon=True).start()
@@ -693,15 +703,15 @@ def atender(L, pasta, envs, log=None, agora=None, espera=0):
     try:
         if not pdb.meta_ler(db, 'bot_menu_v3'):                 # lista de comandos do Telegram: se falhar, nao trava o bot
             try:
-                av._tg(tg['token'], 'setMyCommands', commands=[{'command': c, 'description': d} for c, d in MENU])
-                av._tg(tg['token'], 'setChatMenuButton', menu_button={'type': 'commands'})
+                _tg(tg['token'], 'setMyCommands', commands=[{'command': c, 'description': d} for c, d in MENU])
+                _tg(tg['token'], 'setChatMenuButton', menu_button={'type': 'commands'})
             except ext.ErroExterno as e:
                 log(f'Bot: nao consegui registrar o menu de comandos ({e}); sigo sem ele.')
             pdb.meta_gravar(db, 'bot_menu_v3', '1')
         if not pdb.meta_ler(db, 'bot_sem_teclado_v1'):          # uma vez: remove o teclado fixo que ficou no chat
             for chat in tg['chats']:
                 try:
-                    av._tg(tg['token'], 'sendMessage', chat_id=chat, text='Teclado fixo removido. Use /menu para os botoes.', reply_markup=SEM_TECLADO)
+                    _tg(tg['token'], 'sendMessage', chat_id=chat, text='Teclado fixo removido. Use /menu para os botoes.', reply_markup=SEM_TECLADO)
                 except ext.ErroExterno as e:
                     log(f'Bot: nao consegui remover o teclado fixo ({e}).')
             pdb.meta_gravar(db, 'bot_sem_teclado_v1', '1')
@@ -709,7 +719,7 @@ def atender(L, pasta, envs, log=None, agora=None, espera=0):
         off = pdb.meta_ler(db, 'bot_offset')
         if off:
             corpo['offset'] = int(off)
-        ups = av._tg(tg['token'], 'getUpdates', **corpo) or []
+        ups = _tg(tg['token'], 'getUpdates', **corpo) or []
     except ext.ErroExterno as e:
         if '409' not in str(e):                                 # 409 = outro programa esta lendo o bot agora: tudo bem
             log(f'Bot: {e}')
@@ -720,7 +730,7 @@ def atender(L, pasta, envs, log=None, agora=None, espera=0):
         log(f'Bot: atendendo comandos e botoes (versao {VERSAO}).')
     n, mudou = 0, False
     agora = agora or time.time()
-    for u in ups:
+    for u in map(teclado_baixo.entrada, ups):
         pdb.meta_gravar(db, 'bot_offset', u['update_id'] + 1)   # confirma antes de tratar: um comando nunca roda duas vezes
         cb = u.get('callback_query')
         msg = (cb or {}).get('message') or u.get('message') or {}
