@@ -1041,7 +1041,7 @@ def faltantes(lst, vt):
 ENCERRADA = ('ended', 'canceled', 'cancelled')
 
 
-CAT_ASSISTIR, CAT_EM_DIA, CAT_ENCERRADAS, CAT_PAUSADAS = 'Para assistir', 'Em dia', 'Encerradas', 'Pausadas / abandonadas / finalizadas'
+CAT_ASSISTIR, CAT_EM_DIA, CAT_ENCERRADAS, CAT_PAUSADAS = 'Para assistir', 'Em dia', 'Encerradas', 'Pausadas / abandonadas'
 CATEGORIAS = (CAT_ASSISTIR, CAT_EM_DIA, CAT_ENCERRADAS, CAT_PAUSADAS)
 
 
@@ -1096,7 +1096,9 @@ def montar_painel(series, eps, info, cal, ultimos, hoje=None, ativas=(), streami
                 alerta, tag = 'SEM EPISODIO NA FILA', 'vazio'
         elif faltando:
             alerta = 'faltam episodios (veja a aba Qualidade)'
-        if status != 'acompanhando':
+        if status == 'finalizada':                            # encerrada por voce, mesmo que o TMDB nao marque
+            categoria = CAT_ENCERRADAS
+        elif status != 'acompanhando':
             categoria = CAT_PAUSADAS
         elif novo or a_ver:
             categoria = CAT_ASSISTIR                          # episodio novo que saiu (streaming ou a baixar) ou ja pronto na pasta

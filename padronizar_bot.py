@@ -42,6 +42,8 @@ AJUDA = (
     '/ate nome S02E05  idem (se for anterior, volta)\n'
     '/temporada nome 2  marca a temporada inteira\n'
     '/desfazer  desfaz a última marcação\n'
+    '/encerrar nome  encerra a série\n'
+    '/reabrir nome  volta a acompanhar\n'
     '/add nome  inclui a série (no fim: esposa, streaming, visto)\n\n'
     'Dica: mande só o nome da série para procurar.')
 
@@ -50,7 +52,7 @@ MENU = [('menu', 'Menu com botões'), ('buscar', 'Procurar uma série'), ('assis
         ('desfazer', 'Desfazer última marcação'), ('semana', 'Lançamentos da semana'), ('stats', 'Estatísticas do mês'),
         ('add', 'Adicionar série'), ('ajuda', 'Lista de comandos')]
 
-COMANDOS_QUE_GRAVAM = {'visto', 'ate', 'temporada', 'desfazer', 'add'}
+COMANDOS_QUE_GRAVAM = {'visto', 'ate', 'temporada', 'desfazer', 'add', 'encerrar', 'reabrir'}
 IDADE_MAX_GRAVAR = 6 * 3600           # mensagem de marcar mais velha que isso e ignorada (PC desligado/dormindo)
 IDADE_MAX_LER = 24 * 3600
 
@@ -419,6 +421,18 @@ def cmd_escolher_ep(ctx, r, ep):
     return f"📺 {r['serie']}\n⏭ Episódio {_se(ep)}  ({i + 1} de {len(lista)} para assistir){aviso}", False
 
 
+def cmd_encerrar(ctx, r, encerrar=True):
+    """Encerra (status 'finalizada') ou reabre a serie. Vale mesmo sem o TMDB marcar como encerrada ou sem ela estar no TMDB."""
+    info = pdb.ler_series_info(ctx.db).get(r['chave']) or {}
+    status = 'finalizada' if encerrar else 'acompanhando'
+    pdb.salvar_series_info(ctx.db, r['serie'], status, info.get('nota'), info.get('obs') or '')
+    botao = ('↩ Reabrir série', 'o:' + _id(r['chave'])) if encerrar else ('📄 Ficha', 'f:' + _id(r['chave']))
+    ctx.markup = _mk([botao, ('⬅ Lista', 'm:a')] + MENU_RODAPE)
+    if encerrar:
+        return f"🏁 {r['serie']} encerrada.\nSai do Assistir agora, dos lançamentos e da busca de legendas. Arquivos e histórico ficam como estão.", True
+    return f"↩ {r['serie']} reaberta (acompanhando).", True
+
+
 def _botoes_ficha(ctx, r, prox, disp):
     k = r['chave']
     linhas = []
@@ -430,7 +444,8 @@ def _botoes_ficha(ctx, r, prox, disp):
     tid = ((pdb.ler_estado(ctx.db).get(k) or {}).get('tmdb')) or (ctx.cal.get(k) or {}).get('tmdb')
     if tid:
         linhas.append([('🔗 Abrir no TMDB', {'url': f'https://www.themoviedb.org/tv/{tid}?language=pt-BR'})])
-    linhas.append([('⬅ Lista', 'm:a')] + MENU_RODAPE)
+    encerrar = ('🏁 Encerrar série', 'e:' + _id(k)) if r['status'] == 'acompanhando' else ('↩ Reabrir série', 'o:' + _id(k))
+    linhas.append([encerrar, ('⬅ Lista', 'm:a')] + MENU_RODAPE)
     return _mk(*linhas)
 
 
@@ -653,6 +668,9 @@ def processar_ex(L, pasta, envs, texto, antigo=False):
         return _fim(ctx, *cmd_temporada(ctx, args))
     if cmd == 'desfazer':
         return _fim(ctx, *cmd_desfazer(ctx))
+    if cmd in ('encerrar', 'reabrir'):
+        r, erro = _escolher(ctx, args)
+        return _fim(ctx, erro, False) if erro else _fim(ctx, *cmd_encerrar(ctx, r, cmd == 'encerrar'))
     return _fim(ctx, *cmd_add(ctx, args))
 
 
@@ -719,6 +737,11 @@ def tratar_botao(L, pasta, envs, data):
         if tipo == 'f':
             return _fim(ctx, *cmd_serie(ctx, r['serie']))
         return _marcar_e_seguir(ctx, r, r['serie'], 'visto')
+    elif tipo in ('e', 'o'):
+        r = _serie_por_id(ctx, resto)
+        if not r:
+            return [('🔎 Não achei essa série (mudou?). Toque em Assistir agora.', _mk([('▶ Assistir agora', 'm:a')] + MENU_RODAPE))], False
+        return _fim(ctx, *cmd_encerrar(ctx, r, tipo == 'e'))
     elif tipo == 'p':
         return _fim(ctx, *_resultados_tmdb(ctx, resto))
     elif tipo == 'a' and resto.isdigit():
