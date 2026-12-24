@@ -8,11 +8,52 @@ O texto de cada botao e o seu destino ficam em teclado_baixo.json (sobrevive a r
 import html
 import json
 import os
+import re
 import threading
 
 _ARQ = os.path.join(os.path.dirname(os.path.abspath(__file__)), "teclado_baixo.json")
 _PREFIXO = "tb:"                     # id dos toques vindos do teclado: tb:<chat>
 _AVISO = "👇 Opções atualizadas nos botões abaixo."
+
+
+_CODIGO_LOJA = re.compile(r"^\d{1,3}\s+(?=\d{2}\s*-)")     # "002 02-R.PEDRAS" -> "02-R.PEDRAS"
+_LARGURAS = ((8, 4), (14, 3), (32, 2))     # (maior texto da linha, botoes por linha); acima disso, 1
+_NAVEGACAO = re.compile(r"^\W*(menu|voltar|cancelar|in[ií]cio)\b|^\s*[⬅↩🔙🏠]", re.I)
+
+
+def _cabem(texto):
+    for largura, quantos in _LARGURAS:
+        if len(texto) <= largura:
+            return quantos
+    return 1
+
+
+def _agrupar(linhas):
+    """Reparte os botoes em ate 4 por linha, conforme o tamanho do texto; a navegacao fica no fim, a parte."""
+    saida, fila, navegacao = [], [], False
+
+    def descarregar():
+        linha, limite = [], 4
+        for bt in fila:
+            novo = min(limite, _cabem(bt["text"]))
+            if linha and len(linha) >= novo:
+                saida.append(linha)
+                linha, novo = [], _cabem(bt["text"])
+            linha.append(bt)
+            limite = novo
+        if linha:
+            saida.append(linha)
+        del fila[:]
+
+    for linha in linhas:
+        for bt in linha:
+            nav = bool(_NAVEGACAO.search(bt["text"]))
+            if nav != navegacao:                 # nao misturar Menu/Voltar com as opcoes
+                descarregar()
+                navegacao = nav
+            fila.append(bt)
+    descarregar()
+    return saida
 
 
 class Teclado:
@@ -41,7 +82,7 @@ class Teclado:
         for linha in linhas or []:
             nova = []
             for bt in linha:
-                texto = str(bt.get("text", "")).strip()
+                texto = _CODIGO_LOJA.sub("", str(bt.get("text", "")).strip())
                 if bt.get("url"):                      # o teclado de baixo nao abre links: vai no texto
                     links.append((texto, bt["url"]))
                     continue
@@ -55,7 +96,7 @@ class Teclado:
                 nova.append({"text": rotulo})
             if nova:
                 teclado.append(nova)
-        return teclado, mapa, links
+        return _agrupar(teclado), mapa, links
 
     def saida(self, metodo, params):
         with self.trava:

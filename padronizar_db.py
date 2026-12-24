@@ -4,7 +4,7 @@ Substitui os arquivos padronizar_grupos.txt, padronizar_excecoes.txt, padronizar
 renomeacao_log.csv, assistidas_log.csv e legendas_estado.json. Tudo fica em UM arquivo: padronizar.db
 (na pasta _Organizador). Somente biblioteca padrao (sqlite3).
 
-Na primeira execucao os arquivos antigos sao importados e movidos para _Organizador\\backups\\pre_banco_<data>.
+Na primeira execucao os arquivos antigos sao importados e movidos para _Organizador\\backup\\pre_banco_<data>.
 """
 import csv
 import json
@@ -227,7 +227,7 @@ def _importar_arquivos(c, pasta_cfg):
 def _mover_originais(pasta_cfg, arquivos):
     if not arquivos:
         return
-    destino = os.path.join(pasta_cfg, 'backups', f'pre_banco_{datetime.now():%Y%m%d_%H%M%S}')
+    destino = os.path.join(pasta_cfg, 'backup', f'pre_banco_{datetime.now():%Y%m%d_%H%M%S}')
     os.makedirs(destino, exist_ok=True)
     for a in arquivos:
         try:
@@ -660,7 +660,7 @@ def _limpa_se(valor):
 
 def importar_banco(banco, origem):
     """Junta os dados de outro padronizar.db (ex.: o de casa) ao banco atual, SEM apagar nada do atual.
-    Antes grava uma copia do banco atual em backups\\antes_importar_<data>.db. Devolve {assunto: quantidade}.
+    Antes grava uma copia do banco atual em backup\\antes_importar_<data>.db. Devolve {assunto: quantidade}.
     Regras: grupos/excecoes/series_info = entram so as que faltam (grupo pendente vira ativo se o outro tiver);
     ultimos_vistos = fica o episodio mais adiante; assistidas = entram as que faltam; legendas_estado = so as novas;
     calendario = o mais recente. Nao entram: config, renomeacoes (referem-se aos arquivos do outro PC), backups_texto
@@ -679,7 +679,7 @@ def importar_banco(banco, origem):
         raise ValueError('O arquivo escolhido nao e um banco SQLite.')
     if not {'grupos', 'assistidas'} <= tabelas:
         raise ValueError('O arquivo escolhido nao parece ser um banco do Padronizar series.')
-    copiar_banco(banco, os.path.join(os.path.dirname(os.path.abspath(banco)), 'backups',
+    copiar_banco(banco, os.path.join(os.path.dirname(os.path.abspath(banco)), 'backup',
                                      f'antes_importar_{datetime.now():%Y%m%d_%H%M%S}.db'))
     res = {}
     c = sqlite3.connect(banco, timeout=15)

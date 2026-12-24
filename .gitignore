@@ -31,3 +31,5 @@ _Organizador/
 *.db
 gui_ativa.txt
 agente.trava
+
+backup/

@@ -92,6 +92,7 @@ class Ctx:
         self.L, self.pasta, self.envs = L, pasta, envs
         self.db = L.banco(pasta)
         eps = biblioteca(L, pasta)
+        self.eps = eps
         self.series = L.todas_series(pasta, eps)
         self.cfg = pdb.ler_dict(self.db, 'config')
         self.cal = pdb.ler_calendario(self.db)
@@ -178,16 +179,23 @@ def _separar_ep(args):
 
 
 # ---------------------------------------------------------------- marcar visto
+_TEMP = {}                        # chave -> (quando, temporadas): o TMDB e consultado no maximo 1x por hora por serie
+
+
 def _temporadas(ctx, r):
     """Temporadas do TMDB [{'t','eps':[(e, data)]}] ou [] (sem chave/rede). Guarda a contagem por temporada na config."""
     if not ctx.chave_tmdb:
         return []
+    guardado = _TEMP.get(r['chave'])
+    if guardado and time.time() - guardado[0] < 3600:
+        return guardado[1]
     try:
         tid = ext.tmdb_id_da_serie(r['serie'], pdb.ler_estado(ctx.db), ctx.cal, ctx.chave_tmdb)
         temporadas = ext.tmdb_temporadas(tid, ctx.chave_tmdb) if tid else []
     except Exception:
         return []
     if temporadas:
+        _TEMP[r['chave']] = (time.time(), temporadas)
         try:
             pdb.gravar_config(ctx.db, 'temporadas_' + r['chave'], json.dumps({str(t['t']): len(t['eps']) for t in temporadas}))
         except (OSError, ValueError):
@@ -317,7 +325,7 @@ def cmd_desfazer(ctx):
 
 # ---------------------------------------------------------------- consultas
 def cmd_assistir(ctx):
-    stream, arquivo, novos, botoes = [], [], [], []
+    stream, arquivo, botoes = [], [], []      # so entra serie com episodio disponivel para ver
     for r in ctx.rows:
         if r['status'] != 'acompanhando' or r['categoria'] != ext.CAT_ASSISTIR:
             continue
@@ -330,19 +338,15 @@ def cmd_assistir(ctx):
         elif prox:
             arquivo.append(f"• {r['serie']}  {_se(prox)}" + (f"  (+{r['na_fila'] - 1} na fila)" if r['na_fila'] > 1 else ''))
             botoes.append((f"{r['serie']} {_se(prox)}", r['chave']))
-        elif r['tag'] == 'novo':
-            novos.append(f"• {r['serie']}  {r['alerta'].replace('EP NOVO: ', '')}")
-            botoes.append((r['serie'], r['chave']))
     partes = ['📺 PARA ASSISTIR AGORA']
     if stream:
         partes.append(f'📡 Streaming ({len(stream)})\n' + '\n'.join(stream))
     if arquivo:
         partes.append(f'💾 Prontas na pasta ({len(arquivo)})\n' + '\n'.join(arquivo))
-    if novos:
-        partes.append(f'🆕 Saiu e não está na pasta ({len(novos)})\n' + '\n'.join(novos))
     if botoes:
         partes.append('👇 Toque numa série para marcar ou ver a ficha.')
-    ctx.markup = _mk(*[[(t, 'f:' + _id(k))] for t, k in botoes[:40]], MENU_RODAPE)
+    bts = [(t, 'f:' + _id(k)) for t, k in botoes[:40]]
+    ctx.markup = _mk(*[bts[i:i + 2] for i in range(0, len(bts), 2)], MENU_RODAPE)      # duas colunas
     return ('\n\n'.join(partes) if botoes else '🎉 Nada para assistir agora.'), False
 
 
@@ -371,11 +375,58 @@ def cmd_serie(ctx, args):
     return '\n'.join(linhas), False
 
 
+def disponiveis(ctx, r):
+    """Episodios ainda nao vistos que ja da para assistir, em ordem: streaming = lancados (TMDB/calendario); demais = prontos na pasta."""
+    k = r['chave']
+    prox, _texto, disp = ctx.proximo(r)
+    if not prox or not disp:
+        return []
+    antigo = _pos(r['visto'])
+    if k not in ctx.streams:
+        return sorted({(e['temporada'], e['episodio']) for e in ctx.eps if e['serie'].lower() == k and e.get('tem_video')
+                       and not e.get('baixando') and (not r['visto'] or (e['temporada'], e['episodio']) > antigo)}) or [prox]
+    temporadas = _temporadas(ctx, r)
+    if temporadas:
+        lanc = _lancados(temporadas, date.today().strftime('%Y-%m-%d'))
+        lista = sorted((t, e) for t, es in lanc.items() for e in es if t > 0 and (t, e) >= prox)
+    else:                                               # sem TMDB: ate o ultimo do calendario, na mesma temporada
+        c = ctx.cal.get(k) or {}
+        lista = [(prox[0], e) for e in range(prox[1], c['ult_e'] + 1)] if c.get('ult_t') == prox[0] else []
+    return lista or [prox]
+
+
+def _bt_marcar(k, ep, texto=None):
+    return (texto or f'✔ Marcar {_se(ep)} como visto', f'y:{_id(k)}:{ep[0]}:{ep[1]}')
+
+
+def _bt_ep(k, ep, texto):
+    return (texto, f'x:{_id(k)}:{ep[0]}:{ep[1]}')
+
+
+def cmd_escolher_ep(ctx, r, ep):
+    """Tela para avancar/voltar entre os episodios disponiveis e marcar ate o escolhido."""
+    k, lista = r['chave'], disponiveis(ctx, r)
+    if not lista:
+        ctx.markup = _mk([('📄 Ficha', 'f:' + _id(k)), ('⬅ Lista', 'm:a')])
+        return f"ℹ {r['serie']}: nada novo para marcar.", False
+    i = lista.index(ep) if ep in lista else 0
+    ep = lista[i]
+    nav = ([_bt_ep(k, lista[i - 1], f'⏮ {_se(lista[i - 1])}')] if i else []) + \
+          ([_bt_ep(k, lista[i + 1], f'⏭ {_se(lista[i + 1])}')] if i + 1 < len(lista) else [])
+    ctx.markup = _mk([_bt_marcar(k, ep, f"✔ Marcar {'até ' if i else ''}{_se(ep)}")], nav,
+                     [('📄 Ficha', 'f:' + _id(k)), ('⬅ Lista', 'm:a')])
+    aviso = f'\nMarca também o(s) {i} anterior(es).' if i else ''
+    return f"📺 {r['serie']}\n⏭ Episódio {_se(ep)}  ({i + 1} de {len(lista)} para assistir){aviso}", False
+
+
 def _botoes_ficha(ctx, r, prox, disp):
     k = r['chave']
     linhas = []
     if prox and disp:
         linhas.append([(f'✔ Marcar {_se(prox)} como visto', 'v:' + _id(k))])
+        lista = disponiveis(ctx, r)
+        if len(lista) > 1:
+            linhas.append([_bt_ep(k, lista[1], f'⏭ Avançar para {_se(lista[1])}')])
     tid = ((pdb.ler_estado(ctx.db).get(k) or {}).get('tmdb')) or (ctx.cal.get(k) or {}).get('tmdb')
     if tid:
         linhas.append([('🔗 Abrir no TMDB', {'url': f'https://www.themoviedb.org/tv/{tid}?language=pt-BR'})])
@@ -480,7 +531,7 @@ def cmd_add(ctx, args):
     grupos = sorted({v for v in pdb.ler_dict(db, 'grupos').values() if v})
     grupo = next((g for g in grupos if 'esposa' in g.lower()), 'Eu e Esposa') if esposa else ('Eu' if 'Eu' in grupos or not grupos else
                                                                                                   next((g for g in grupos if 'esposa' not in g.lower()), grupos[0]))
-    pasta_bk = os.path.join(ctx.L.dir_cfg(ctx.pasta), 'backups')
+    pasta_bk = os.path.join(ctx.L.dir_cfg(ctx.pasta), 'backup')
     os.makedirs(pasta_bk, exist_ok=True)
     pdb.copiar_banco(db, os.path.join(pasta_bk, f'padronizar_antes_de_adicionar_{datetime.now():%Y%m%d_%H%M%S}.db'))
     with pdb.conexao(db) as c:
@@ -615,6 +666,23 @@ def _serie_por_id(ctx, ident):
     return next((ctx.por_chave[k] for k in ctx.series if _id(k) == ident and k in ctx.por_chave), None)
 
 
+def _marcar_e_seguir(ctx, r, args, modo):
+    """Marca e, se sobrou episodio para ver, ja oferece o seguinte."""
+    resp, mudou = cmd_marcar(ctx, args, modo)
+    if mudou and ctx.markup:
+        novo = Ctx(ctx.L, ctx.pasta, ctx.envs)
+        r2 = novo.por_chave.get(r['chave'])
+        lista = disponiveis(novo, r2) if r2 else []
+        if lista:
+            extra = [_bt_marcar(r2['chave'], lista[0])]
+            linhas = [[{'text': t, 'callback_data': d} for t, d in extra]]
+            if len(lista) > 1:
+                t, d = _bt_ep(r2['chave'], lista[1], f'⏭ Avançar para {_se(lista[1])}')
+                linhas.append([{'text': t, 'callback_data': d}])
+            ctx.markup = {'inline_keyboard': linhas + ctx.markup['inline_keyboard']}
+    return _fim(ctx, resp, mudou)
+
+
 def tratar_botao(L, pasta, envs, data):
     """Toque num botao (callback_data). Devolve ([(texto, botoes)], mudou_algo)."""
     ctx = Ctx(L, pasta, envs)
@@ -635,13 +703,22 @@ def tratar_botao(L, pasta, envs, data):
         if resto == 'n':
             return [('➕ Mande o nome da série para eu procurar no TMDB, assim: /add nome da série\n(ou /add id|link; opções no fim: esposa, streaming, visto).',
                      _mk(MENU_RODAPE))], False
+    elif tipo in ('x', 'y'):
+        ident, _, se = resto.partition(':')
+        r = _serie_por_id(ctx, ident)
+        t, _, e = se.partition(':')
+        if not r or not (t.isdigit() and e.isdigit()):
+            return [('🔎 Não achei essa série (mudou?). Toque em Assistir agora.', _mk([('▶ Assistir agora', 'm:a')] + MENU_RODAPE))], False
+        if tipo == 'x':
+            return _fim(ctx, *cmd_escolher_ep(ctx, r, (int(t), int(e))))
+        return _marcar_e_seguir(ctx, r, f"{r['serie']} {_se((int(t), int(e)))}", 'ate')
     elif tipo in ('f', 'v'):
         r = _serie_por_id(ctx, resto)
         if not r:
             return [('🔎 Não achei essa série (mudou?). Toque em Assistir agora.', _mk([('▶ Assistir agora', 'm:a')] + MENU_RODAPE))], False
         if tipo == 'f':
             return _fim(ctx, *cmd_serie(ctx, r['serie']))
-        return _fim(ctx, *cmd_marcar(ctx, r['serie'], 'visto'))
+        return _marcar_e_seguir(ctx, r, r['serie'], 'visto')
     elif tipo == 'p':
         return _fim(ctx, *_resultados_tmdb(ctx, resto))
     elif tipo == 'a' and resto.isdigit():
