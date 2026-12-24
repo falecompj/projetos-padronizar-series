@@ -6,14 +6,17 @@
 #     .\bot.ps1 status               -> mostra se esta rodando, o ultimo sinal de vida e as ultimas linhas do log
 #     .\bot.ps1 log                  -> acompanha o log ao vivo (Ctrl+C para sair)
 #     .\bot.ps1 logagente            -> acompanha ao vivo o log do AGENTE (pasta, legendas, avisos...; Ctrl+C para sair)
+#     .\bot.ps1 env                  -> para o bot, abre o .env e pergunta se sobe de novo
 #     .\bot.ps1 frente               -> roda o bot NESTA janela (Ctrl+C para parar) - bom para ver erros
-#     .\bot.ps1 atalho               -> cria um atalho na pasta Inicializar do Windows: o bot sobe oculto quando VOCE fizer login (sem tarefa agendada)
-#     .\bot.ps1 sematalho            -> remove esse atalho
+#     .\bot.ps1 autoinicio               -> cria um atalho na pasta Inicializar do Windows: o bot sobe oculto quando VOCE fizer login (sem tarefa agendada)
+#     .\bot.ps1 semautoinicio            -> remove esse atalho
+#     -Boot (com autoinicio/semautoinicio): atalho na Inicializar de TODOS os usuarios (exige Administrador)
 # Opcoes: -Python "C:\Caminho\python.exe"   -Exe (usa o ControleSeries.exe em vez do .py; precisa estar gerado com a versao nova)
 # O bot dedicado le o Telegram com espera longa (resposta em ~1 s). Enquanto ele roda, a janela e o agente NAO leem o bot (so um programa por vez);
 # a janela continua atualizando as abas quando o bot marca algo. Log: _Organizador\bot.log
-param([ValidateSet("", "parar", "iniciar", "reiniciar", "status", "log", "logagente", "frente", "atalho", "sematalho")][string]$Acao = "",
+param([ValidateSet("", "status", "parar", "iniciar", "reiniciar", "log", "env", "frente", "autoinicio", "semautoinicio", "atalho", "sematalho", "logagente")][string]$Acao = "",
       [string]$Python = "",
+      [switch]$Boot,
       [switch]$Exe)
 $pasta = $PSScriptRoot
 if (-not $pasta) { $pasta = (Get-Location).Path; Write-Host "[AVISO] Rode como arquivo (.\bot.ps1), nao colando o texto no console. Usando a pasta atual: $pasta" -ForegroundColor Yellow }
@@ -126,7 +129,7 @@ function Status {
     if ($p.Count -gt 0) { Ok "Bot RODANDO (PID $($p[0].ProcessId))." } else { Aviso "Bot PARADO (a janela ou o agente atendem o Telegram, mais devagar)." }
     $s = IdadeSinal
     if ($null -ne $s) { if ($s -lt 60) { Ok "Ultimo sinal de vida ha $s s." } else { Aviso "Ultimo sinal de vida ha $s s (parado ou travado)." } }
-    if (Test-Path (CaminhoAtalho)) { Ok "Inicia sozinho no login (atalho na pasta Inicializar)." } else { Write-Host "Inicio automatico: desligado (use .\bot.ps1 atalho)." }
+    if (Test-Path (CaminhoAtalho)) { Ok "Inicia sozinho no login (atalho na pasta Inicializar)." } else { Write-Host "Inicio automatico: desligado (use .\bot.ps1 autoinicio)." }
     $log = ArqLog
     if (Test-Path $log) { Write-Host "--- $log (ultimas 12 linhas)"; Get-Content $log -Tail 12 -Encoding UTF8 } else { Write-Host "(ainda nao ha $log)" }
     $la = ArqLogAgente
@@ -139,7 +142,7 @@ function Status {
     } else { Write-Host "(ainda nao ha agente.log)" }
 }
 
-function CaminhoAtalho { Join-Path ([Environment]::GetFolderPath("Startup")) "Bot Controle Series.lnk" }
+function CaminhoAtalho { Join-Path ([Environment]::GetFolderPath($(if ($Boot) { "CommonStartup" } else { "Startup" }))) "Bot Controle Series.lnk" }
 
 function CriarAtalho {
     $cmd = ComandoBot $false
@@ -155,7 +158,7 @@ function CriarAtalho {
         $a.Description = "Bot do Telegram - Controle de series"
         $a.Save()
         Ok "Atalho criado em: $lnk"
-        Write-Host "O bot sobe oculto no proximo login. Para remover:  .\bot.ps1 sematalho"
+        Write-Host "O bot sobe oculto no proximo login. Para remover:  .\bot.ps1 semautoinicio"
         Aviso "Se o antivirus (Bitdefender) bloquear o atalho, peca ao administrador para liberar $pasta."
     } catch { Aviso "Nao consegui criar o atalho: $($_.Exception.Message)" }
 }
@@ -180,6 +183,20 @@ function VerLogAgente {
     Get-Content $log -Wait -Tail 30 -Encoding UTF8
 }
 
+function EditarEnv {
+    $envp = Join-Path $pasta ".env"
+    if (-not (Test-Path $envp)) { $acima = Join-Path (Split-Path $pasta -Parent) ".env"; if (Test-Path $acima) { $envp = $acima } }
+    if (-not (Test-Path $envp)) {
+        $ex = Join-Path $pasta ".env.example"
+        if (Test-Path $ex) { Copy-Item $ex $envp; Ok "Criei o .env a partir do .env.example." } else { Aviso ".env nao encontrado."; return }
+    }
+    if (-not (Parar)) { return }
+    Write-Host "Abrindo $envp  - salve e feche o Bloco de Notas para continuar."
+    Start-Process notepad.exe -ArgumentList "`"$envp`"" -Wait
+    $r = Read-Host "Subir o bot de novo? (S/N)"
+    if ($r -match '^[sS]') { Iniciar } else { Write-Host "Bot continua parado. Para subir:  .\bot.ps1 iniciar" }
+}
+
 function Executar($a) {
     switch ($a) {
         "parar"     { [void](Parar) }
@@ -188,9 +205,10 @@ function Executar($a) {
         "reiniciar" { if (Parar) { Start-Sleep -Seconds 2; Iniciar } }
         "status"    { Status }
         "log"       { VerLog }
+        "env"       { EditarEnv }
         "logagente" { VerLogAgente }
-        "atalho"    { CriarAtalho }
-        "sematalho" { RemoverAtalho }
+        { $_ -in "autoinicio", "atalho" }       { CriarAtalho }
+        { $_ -in "semautoinicio", "sematalho" } { RemoverAtalho }
     }
 }
 
@@ -207,6 +225,7 @@ while ($true) {
     Write-Host " 7) Iniciar com o Windows (criar atalho na pasta Inicializar)"
     Write-Host " 8) Remover o inicio com o Windows"
     Write-Host " 9) Acompanhar o log do AGENTE"
+    Write-Host "10) Editar o .env (para, edita, pergunta se sobe)"
     Write-Host " 0) Sair"
     $o = Read-Host "Escolha"
     switch ($o) {
@@ -219,6 +238,7 @@ while ($true) {
         "7" { Executar "atalho" }
         "8" { Executar "sematalho" }
         "9" { Executar "logagente" }
+        "10" { Executar "env" }
         "0" { exit 0 }
         default { Aviso "Opcao invalida." }
     }
