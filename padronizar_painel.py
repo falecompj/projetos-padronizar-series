@@ -837,7 +837,15 @@ class AbaSeries(_Base):
         except OSError as e:
             self.var_msg.set(f'Erro ao ler a pasta: {e}')
             return
-        self.linhas = ext.montar_painel(series, eps, info, cal, ultimos, ativas=self._ler_ativas(), streaming=self._ler_lista('series_streaming'))
+        cfg = pdb.ler_dict(db, 'config')
+        contagens = {}                                      # episodios por temporada (guardados ao atualizar o calendario)
+        for k in series:
+            try:
+                contagens[k] = {int(a): int(b) for a, b in json.loads(cfg.get('temporadas_' + k) or '{}').items()}
+            except ValueError:
+                pass
+        self.linhas = ext.montar_painel(series, eps, info, cal, ultimos, ativas=self._ler_ativas(), streaming=self._ler_lista('series_streaming'),
+                                        contagens=contagens)
         self.stream = stream
         self._montar_abas_cat()
         self._exibir()

@@ -1045,7 +1045,7 @@ CAT_ASSISTIR, CAT_EM_DIA, CAT_ENCERRADAS, CAT_PAUSADAS = 'Para assistir', 'Em di
 CATEGORIAS = (CAT_ASSISTIR, CAT_EM_DIA, CAT_ENCERRADAS, CAT_PAUSADAS)
 
 
-def montar_painel(series, eps, info, cal, ultimos, hoje=None, ativas=(), streaming=()):
+def montar_painel(series, eps, info, cal, ultimos, hoje=None, ativas=(), streaming=(), contagens=None):
     """Uma linha por serie. series = {chave: (nome, grupo)}; eps = listar_biblioteca; info = series_info;
     cal = calendario; ultimos = ler_ultimos_vistos. Cada linha: dict com
     serie, grupo, status, nota, obs, na_fila, visto, proximo, faltando, lanca, alerta, tag."""
@@ -1106,8 +1106,16 @@ def montar_painel(series, eps, info, cal, ultimos, hoje=None, ativas=(), streami
             categoria = CAT_ENCERRADAS
         else:
             categoria = CAT_EM_DIA
+        na_fila, proximo = len(lst), prox
+        if k in streaming and not prox and status == 'acompanhando':      # streaming nao tem arquivo: usa o calendario
+            cont = (contagens or {}).get(k) or {}
+            ps, texto, disp = proximo_streaming(vt, c, cont, hoje)
+            if disp:
+                na_fila = fila_streaming(ps, c, cont)
+            if disp or 'encerrada' not in texto:
+                proximo = {'temporada': ps[0], 'episodio': ps[1]}
         linhas.append({'chave': k, 'serie': nome, 'grupo': grupo, 'status': status, 'nota': meta.get('nota'),
-                       'obs': meta.get('obs') or '', 'na_fila': len(lst), 'visto': v, 'proximo': prox,
+                       'obs': meta.get('obs') or '', 'na_fila': na_fila, 'visto': v, 'proximo': proximo,
                        'faltando': faltando, 'lanca': lanca, 'alerta': alerta, 'tag': tag, 'categoria': categoria})
     rank = {'novo': 0, 'vazio': 1, '': 2, 'inativa': 3}
     return sorted(linhas, key=lambda r: (CATEGORIAS.index(r['categoria']), rank.get(r['tag'], 2), r['serie'].lower()))
@@ -1138,6 +1146,15 @@ def proximo_streaming(vt, c, contagem=None, hoje=None):
     if (c.get('situacao') or '').lower() in ENCERRADA:
         return prox, 'Em dia (serie encerrada)', False
     return prox, 'Em dia. Sem data do proximo', False
+
+
+def fila_streaming(prox, c, contagem):
+    """Quantos episodios ja lancados faltam ver, de prox=(t,e) ate o ultimo do calendario."""
+    t_ult, e_ult = c['ult_t'], c['ult_e']
+    if prox[0] == t_ult:
+        return max(e_ult - prox[1] + 1, 0)
+    resto = max(contagem[prox[0]] - prox[1] + 1, 0) if contagem.get(prox[0]) else 1
+    return resto + sum(contagem.get(t, 0) for t in range(prox[0] + 1, t_ult)) + e_ult
 
 
 def proximos_por_serie(eps, ultimos):
