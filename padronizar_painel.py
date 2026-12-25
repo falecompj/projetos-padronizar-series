@@ -507,7 +507,7 @@ class AbaSeries(_Base):
         ttk.Checkbutton(f, text='Vejo por streaming', variable=self.var_stream_aba).pack(side='left', padx=(8, 0))
         self.var_ativa = tk.BooleanVar(value=False)
         ttk.Checkbutton(f, text='Em exibicao (ignorar "encerrada")', variable=self.var_ativa).pack(side='left', padx=(8, 0))
-        ttk.Button(f, text='Salvar', command=self.salvar).pack(side='left', padx=6)
+        ttk.Button(f, text='Salvar', command=self.salvar, style='Destaque.TButton').pack(side='left', padx=6)
         self.rodape()
 
     # ---- series que o TMDB marca como encerradas mas continuam no ar (lista manual, guardada na config do banco)
@@ -991,7 +991,7 @@ class AbaSeries(_Base):
             negrito = r['tag'] == 'novo'
             eh_stream = r['serie'].lower() in ativos_stream
             bg = FUNDO_STREAM if eh_stream else 'white'
-            quadro = tk.Frame(self.grade, highlightthickness=3 if eh_stream else 1, highlightbackground='#8a6d00' if eh_stream else '#c8c8c8', bd=0, background=bg, cursor='hand2')
+            quadro = tk.Frame(self.grade, highlightthickness=3 if eh_stream else 1, highlightbackground='#8a6d00' if eh_stream else '#cfd6e0', bd=0, background=bg, cursor='hand2')
             corpo = tk.Frame(quadro, background=bg)
             corpo.pack(fill='both', expand=True, padx=8, pady=6)
             img = self._poster_serie(r['serie'])
@@ -1026,7 +1026,7 @@ class AbaSeries(_Base):
 
     def _marcar_cartao(self, iid):
         for k, q in self.cartoes.items():
-            q.configure(highlightbackground=AZUL if k == iid else '#c8c8c8', highlightthickness=3 if k == iid else 1)
+            q.configure(highlightbackground=AZUL if k == iid else '#cfd6e0', highlightthickness=3 if k == iid else 1)
 
     def localizar(self, chave):
         """Seleciona a serie `chave` (busca global): no modo cartoes rola ate o cartao; na tabela, mostra a linha."""

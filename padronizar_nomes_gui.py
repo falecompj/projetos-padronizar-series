@@ -702,6 +702,11 @@ class App(tk.Tk if tk else object):
         self._jf_auto_ultimo = 0.0
         self._alertas = 0
         self.title(f'Controle de series  -  versao {VERSAO}')
+        try:
+            import padronizar_tema                    # import aqui: o modo sem janela (--agente/--bot) nao precisa
+            padronizar_tema.aplicar(self)
+        except Exception as e:                        # se o tema falhar, abre com o visual padrao
+            print('Tema nao aplicado:', e)
         self.aplicar_icone()
         self.bind_all('<Control-w>', self._fechar_janela)
         self.bind_all('<Control-W>', self._fechar_janela)
@@ -713,7 +718,7 @@ class App(tk.Tk if tk else object):
         self.abas = ttk.Notebook(self)
         self.abas.pack(fill='both', expand=True)
         self.btn_busca = ttk.Button(self, text='Buscar serie (Ctrl+F)', command=self.abrir_busca)
-        self.btn_busca.place(relx=1.0, x=-10, y=1, anchor='ne')
+        self.btn_busca.place(relx=1.0, x=-10, y=4, anchor='ne')
         aba = ttk.Frame(self.abas)
         self.abas.add(aba, text='Padronizar')
 
@@ -727,7 +732,7 @@ class App(tk.Tk if tk else object):
         barra = ttk.Frame(aba, padding=(10, 4))
         barra.pack(fill='x')
         ttk.Button(barra, text='Atualizar', command=lambda: self.atualizar(forcar=True)).pack(side='left')
-        self.btn_aplicar = ttk.Button(barra, text='Aplicar', command=self.aplicar_tudo)
+        self.btn_aplicar = ttk.Button(barra, text='Aplicar', command=self.aplicar_tudo, style='Destaque.TButton')
         self.btn_aplicar.pack(side='left', padx=6)
         ttk.Button(barra, text='Desfazer ultimo lote', command=self.desfazer_tudo).pack(side='left')
 
