@@ -798,6 +798,11 @@ class App(tk.Tk if tk else object):
         self.atualizar()
         if self.var_mon.get():                        # primeiro ciclo do monitor so depois do intervalo (ja atualizou agora)
             self._job = self.after(max(5, self.var_seg.get()) * 1000, self.ciclo_monitor)
+        try:
+            import tema_pj                            # tema claro/escuro com botao no rodape (igual as outras telas)
+            tema_pj.instalar(self)
+        except Exception as e:
+            print('Tema claro/escuro nao aplicado:', e)
         self.after(500, self._drenar_app)
         self.after(3000, self._inicio_painel)
         self._rodada_ocupada = False

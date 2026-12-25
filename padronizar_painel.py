@@ -1745,6 +1745,12 @@ class AbaEstatisticas(_Base):
                 c.create_rectangle(x0, base - h, x1, base, fill=AZUL, outline=AZUL)
             c.create_text((x0 + x1) / 2, base - h - 8, text=str(n), font=('Segoe UI', 8))
             c.create_text((x0 + x1) / 2, base + 11, text=f'{mes[5:]}/{mes[2:4]}', font=('Segoe UI', 8))
+        try:
+            import tema_pj                                # textos do grafico seguem o tema
+            tema_pj.pintar_canvas(c)
+            c._desenhar = self.desenhar                   # redesenha ao trocar o tema
+        except Exception:
+            pass
 
 
 def _tam_arquivo(caminho):

@@ -169,8 +169,8 @@ Séries com status diferente de "acompanhando" não entram na busca. O último v
 
 - Pasta: `padronizar-series`
 - Repositorio: falecompj/projetos-padronizar-series
-- Arquivos versionados: 29
-- Por tipo: .py (16), .ps1 (5), .spec (2), .example (1), .gitignore (1), .ico (1), .json (1), .md (1)
+- Arquivos versionados: 30
+- Por tipo: .py (17), .ps1 (5), .spec (2), .example (1), .gitignore (1), .ico (1), .json (1), .md (1)
 
 ### Variaveis de ambiente (.env - apenas os nomes)
 
@@ -225,6 +225,7 @@ Séries com status diferente de "acompanhando" não entram na busca. O último v
 - `requirements.txt`
 - `teclado_baixo.json`
 - `teclado_baixo.py`
+- `tema_pj.py`
 <!-- AUTO:FIM -->
 
 ## Jellyfin na aba "Para assistir"
